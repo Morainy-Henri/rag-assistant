@@ -31,9 +31,10 @@ SUGGESTIONS = [
 MESSAGE_ACCUEIL = {
     "role": "assistant",
     "content": (
-        "Je réponds à vos questions **uniquement à partir des documents de la base**. "
-        "Utilisez les filtres ci-dessus pour restreindre la recherche à une catégorie "
-        "ou à un fichier précis. Les réponses citent toujours leurs sources."
+        "Je vous aide à comprendre les documents administratifs universitaires. "
+        "Je réponds avec les informations disponibles et je signale les points non précisés. "
+        "Les faits documentaires sont sourcés ; les éventuelles explications générales "
+        "sont signalées comme telles. Utilisez les filtres pour cibler votre recherche."
     ),
     "sources": [],
     "meta": None,
@@ -189,6 +190,6 @@ if len(st.session_state["chat"]) <= 1:
                 st.rerun()
 
 st.caption(
-    "Les réponses sont générées par le modèle local à partir des extraits des documents "
-    "confirmés. Vérifiez toujours les sources citées."
+    "Les règles, dates et montants doivent être étayés par les extraits cités. "
+    "Une réponse peut être partielle : vérifiez les sources et les points non précisés."
 )

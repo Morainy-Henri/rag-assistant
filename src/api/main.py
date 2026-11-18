@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import time
-import unicodedata
 import uuid
 from collections import Counter
 from datetime import date
@@ -281,11 +279,6 @@ def classify_text_real(text: str) -> dict[str, Any]:
         return mock_result
 
 
-def _normalize_text(value: str) -> str:
-    normalized = unicodedata.normalize("NFKD", value.casefold())
-    return "".join(char for char in normalized if not unicodedata.combining(char))
-
-
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -368,53 +361,34 @@ def confirm_classification(request: ConfirmRequest) -> dict[str, Any]:
 
 @app.post("/api/query", response_model=QueryResponse, tags=["Recherche"])
 def query_documents(request: QueryRequest) -> QueryResponse:
-    """JOUR 5 A2 + JOUR 6 A1 : Vrai RAG si disponible, sinon fallback mock."""
-    started = time.perf_counter()
+    """Recherche réelle : une panne du moteur ne simule pas une réponse documentaire."""
     if request.category and request.category not in CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Catégorie invalide. Choix : {CATEGORIES}")
-    
-    # --- VRAI RAG ---
-    if get_rag_pipeline is not None:
-        try:
-            rag = get_rag_pipeline()
-            result = rag.query(question=request.question, n_results=request.n_results, category=request.category, source_file=request.source_file)
-            logger.info(f"Query RAG: '{request.question[:40]}' -> {result['nb_chunks_trouves']} chunks, {result['temps_ms']}ms")
-            return QueryResponse(question=result["question"], reponse=result["reponse"], sources=result["sources"], filtre=result["filtre"], temps_ms=result["temps_ms"], nb_chunks_trouves=result["nb_chunks_trouves"])
-        except Exception as e:
-            logger.error(f"Erreur RAG: {e}", exc_info=True)
-            # fallback mock ci-dessous
-    
-    # Fallback mock (si RAG down)
-    registry = load_registry()
-    eligible_chunks = []
-    for chunk in load_chunks():
-        source = chunk.get("source", "")
-        metadata = registry.get(source, {})
-        if request.category and metadata.get("categorie") != request.category:
-            continue
-        if request.source_file and source != request.source_file:
-            continue
-        eligible_chunks.append(chunk)
-    query_terms = {token for token in re.findall(r"[\wÀ-ÿ]+", _normalize_text(request.question)) if len(token) > 2}
-    def score(chunk: dict[str, Any]) -> int:
-        return sum(term in _normalize_text(str(chunk.get("text", ""))) for term in query_terms)
-    ranked = sorted(eligible_chunks, key=score, reverse=True)[: request.n_results]
-    sources = []
-    seen = set()
-    for chunk in ranked:
-        source = str(chunk.get("source", "inconnu"))
-        chunk_index = int(chunk.get("chunk_index", 0))
-        key = (source, chunk_index)
-        if key in seen: continue
-        seen.add(key)
-        sources.append({"fichier": source, "categorie": str(registry.get(source, {}).get("categorie", "Non classifié")), "extrait": str(chunk.get("text", ""))[:250]})
-    if sources:
-        answer = f"[MOCK] {len(sources)} extrait(s) trouvé(s). RAG réel indisponible."
-    else:
-        answer = "Je ne trouve pas cette information dans les documents disponibles."
-    filter_label = f"catégorie={request.category} + fichier={request.source_file}" if request.category and request.source_file else f"catégorie={request.category}" if request.category else f"fichier={request.source_file}" if request.source_file else "aucun (tous les documents)"
-    elapsed_ms = (time.perf_counter() - started) * 1000
-    return QueryResponse(question=request.question, reponse=answer, sources=sources, filtre=filter_label, temps_ms=round(elapsed_ms, 1), nb_chunks_trouves=len(ranked))
+
+    unavailable_message = (
+        "Le moteur documentaire est indisponible. Vérifiez qu'Ollama (llama3.2), "
+        "la base ChromaDB et le modèle d'embedding sont disponibles, puis réessayez. "
+        "Ce problème technique ne signifie pas que l'information est absente des documents."
+    )
+    if get_rag_pipeline is None:
+        raise HTTPException(status_code=503, detail=unavailable_message)
+
+    try:
+        rag = get_rag_pipeline()
+        result = rag.query(
+            question=request.question,
+            n_results=request.n_results,
+            category=request.category,
+            source_file=request.source_file,
+        )
+        logger.info(
+            "Query RAG: '%s' -> %s chunks, %sms",
+            request.question[:40], result["nb_chunks_trouves"], result["temps_ms"],
+        )
+        return QueryResponse(**result)
+    except Exception as exc:
+        logger.error("Erreur RAG: %s", exc, exc_info=True)
+        raise HTTPException(status_code=503, detail=unavailable_message) from exc
 
 
 @app.get("/api/documents", response_model=list[DocumentInfo], tags=["Documents"])

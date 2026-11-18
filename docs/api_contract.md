@@ -103,7 +103,11 @@ Réponse `200` :
 }
 ```
 
-Erreurs : `400` (catégorie inconnue), `422` (question/corps invalide), `503` (pipeline RAG, ChromaDB, modèle local ou Ollama indisponible).
+La réponse peut être partielle : l'assistant restitue les éléments établis et précise les points non renseignés dans les extraits consultés. Les faits documentaires citent leur fichier ; les éventuelles explications générales d'un terme administratif sont signalées comme telles. `sources[].extrait` contient le texte entier du chunk récupéré, pour vérifier les affirmations.
+
+Sans extrait exploitable dans le périmètre sélectionné, la route renvoie `200`, `sources: []`, `nb_chunks_trouves: 0` et un message invitant à reformuler ou à élargir les filtres. Cela ne constitue pas une vérification exhaustive de toute la base.
+
+Erreurs : `400` (catégorie inconnue), `422` (question/corps invalide), `503` (pipeline RAG, ChromaDB, modèle local ou Ollama indisponible, ou génération vide). Une panne ne déclenche plus de recherche simulée dans le JSON des chunks et ne renvoie plus de réponse `[MOCK]`. Le message de l'erreur 503 distingue explicitement une indisponibilité technique d'une information manquante ; le détail technique reste dans les logs serveur.
 
 ## `GET /api/categories` et `GET /api/documents`
 
