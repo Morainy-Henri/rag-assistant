@@ -65,7 +65,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import api_client  # noqa: E402  (module partage avec les pages executees par AppTest)
 import nav  # noqa: E402
-from config import CATEGORY_LABELS, DEFAULT_API_URL  # noqa: E402
+from config import APP_VERSION, CATEGORY_LABELS, DEFAULT_API_URL  # noqa: E402
 
 for _nom in (
     "streamlit",
@@ -332,6 +332,10 @@ def test_accueil() -> None:
     txt = page_text(at)
     check("Accueil : badge 100 % offline visible quand l'API repond", "100 % offline" in txt)
     check("Accueil : nombre de documents lu depuis l'API", "3 document(s)" in txt)
+    check("Accueil : repere de version visible dans le contenu principal",
+          any(APP_VERSION in c.value for c in at.caption))
+    check("Accueil : acces direct a la recherche sans ouvrir la sidebar",
+          button(at, "Ouvrir la recherche sémantique") is not None)
     check("Accueil : les 5 categories sont affichees",
           all(c in txt for c in ["reglements", "guides pratiques", "procedures",
                                  "organisation", "formulaires"]))
@@ -346,6 +350,9 @@ def test_accueil() -> None:
         check("Accueil : badge 'API hors ligne' affiche quand l'API est arretee",
               "api hors ligne" in txt)
         check("Accueil : message d'erreur lisible affiche", "lancez le backend" in txt)
+        button(at, "Ouvrir la recherche sémantique").click().run()
+        check("Accueil : acces a la recherche possible meme avec l'API arretee",
+              not at.exception and len(at.text_input) == 1 and button(at, "Rechercher") is not None)
 
 
 # --- 7. Upload : les 4 etapes et les 3 cas de confiance -------------------
@@ -650,18 +657,34 @@ def test_semantic_errors() -> None:
     at = run(PAGE_SEARCH)
     check("Recherche : index vide distingue d'une panne",
           "aucun document indexe" in page_text(at) and not at.error)
+    check("Recherche : formulaire visible mais inactif quand l'index est vide",
+          len(at.text_input) == 1 and at.text_input[0].disabled
+          and len(at.selectbox) == 2 and button(at, "Rechercher").disabled)
 
     fake = scenario()
     fake.search_documents_error = "L'index documentaire est introuvable."
     at = run(PAGE_SEARCH)
     check("Recherche : index absent affiche une erreur, pas un index vide",
           "introuvable" in page_text(at) and not at.info)
+    check("Recherche : index absent ne masque plus le formulaire",
+          len(at.text_input) == 1 and button(at, "Rechercher").disabled)
+    fake.search_documents_error = None
+    button(at, "Actualiser l'index").click().run()
+    check("Recherche : actualiser reactive le formulaire apres reparation de l'index",
+          not at.exception and not at.text_input[0].disabled and not button(at, "Rechercher").disabled)
 
-    scenario(down=True)
+    fake = scenario(down=True)
     at = run(PAGE_SEARCH)
     no_exception(at, "Recherche : API arretee sans crash de la page")
     check("Recherche : bouton de reprise disponible si API arretee",
           button(at, "Réessayer") is not None and "lancez le backend" in page_text(at))
+    check("Recherche : API arretee ne masque plus le formulaire",
+          len(at.text_input) == 1 and at.text_input[0].disabled
+          and len(at.selectbox) == 2 and button(at, "Rechercher").disabled)
+    fake.down = False
+    button(at, "Réessayer").click().run()
+    check("Recherche : retour de l'API reactive la recherche sans relancer Streamlit",
+          not at.exception and not at.text_input[0].disabled and not button(at, "Rechercher").disabled)
 
 
 # --- 9. Tableau de bord ----------------------------------------------------

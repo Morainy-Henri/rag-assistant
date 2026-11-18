@@ -109,11 +109,38 @@ Le menu **Recherche sémantique** de la sidebar permet d'explorer directement le
 - Similarité cosinus de −1 à 1 lorsque l'index utilise cette métrique ; **ce n'est pas un pourcentage de fiabilité**. Pour un autre type d'index, seule la distance brute est affichée.
 - **Actualiser l'index** relit les sources disponibles et efface les anciens résultats. Aucun cache de résultats ne masque les nouveaux documents indexés.
 - Sidebar refermable et rouvrable, y compris sur petit écran ; sa largeur n'est plus forcée contre celle calculée par Streamlit.
+- Accès direct **Ouvrir la recherche sémantique** en haut de l'accueil, même avec la sidebar repliée ou l'API arrêtée.
+- Formulaire toujours visible : si l'API ou l'index est indisponible, ou si l'index est vide, les champs restent affichés mais inactifs avec un message explicite. Après résolution, **Actualiser l'index** ou **Réessayer** réactive la recherche sans redémarrer l'interface.
+
+### Récupérer la bonne version et redémarrer
+
+Cette livraison est sur la branche **`arena/a5ee285c-rag-assistant`**. Tant qu'elle n'est pas fusionnée, un `git pull` sur `main` ne récupère pas cette interface.
+
+Depuis le dossier du dépôt :
+
+```bash
+git status --short
+git fetch origin
+git switch arena/a5ee285c-rag-assistant
+git pull --ff-only origin arena/a5ee285c-rag-assistant
+```
+
+Si `git status` signale des modifications locales, les conserver avant de changer de branche ; ne pas les écraser. Ne pas recopier une ancienne archive `interface_B1.zip` par-dessus les fichiers du dépôt.
+
+Arrêter les anciennes consoles **API et Streamlit** avec `Ctrl+C`, puis lancer `start.bat` sous Windows. Si l'API tourne déjà séparément, utiliser uniquement `lancer_ui.bat`. Ces lanceurs partent de leur propre dossier et fixent l'interface sur **8501** : si ce port est occupé, Streamlit signale l'erreur au lieu de démarrer silencieusement sur 8502.
+
+Lancement manuel de l'interface, depuis la racine avec l'environnement virtuel activé :
+
+```bash
+python -m streamlit run interface/app.py --server.address 0.0.0.0 --server.port 8501 --browser.gatherUsageStats false
+```
+
+Ouvrir `http://localhost:8501` et actualiser la page du navigateur. L'accueil et la sidebar doivent afficher **`v1.1 · Recherche sémantique`**. Si ce repère manque, vérifier la branche, le dossier lancé et l'ancienne console encore ouverte.
 
 ### Essayer depuis l'interface
 
-1. Récupérer les changements et redémarrer l'API et Streamlit. Pas de nouvelle dépendance ni de réindexation si l'index et le modèle d'embedding fonctionnaient déjà.
-2. Cliquer sur **Recherche sémantique**, saisir par exemple « une aide financière pour poursuivre mes études », puis **Rechercher** (ou Entrée).
+1. Vérifier le repère de version ci-dessus. Pas de nouvelle dépendance ni de réindexation si l'index et le modèle d'embedding fonctionnaient déjà.
+2. Sur l'accueil, cliquer sur **Ouvrir la recherche sémantique** (ou sur **Recherche sémantique** dans la sidebar), saisir par exemple « une aide financière pour poursuivre mes études », puis **Rechercher** (ou Entrée).
 3. Vérifier les sources et sections, puis limiter la recherche à `02_guide_bourses.txt` et à sa catégorie. Des filtres incompatibles doivent donner un résultat vide, pas une panne.
 4. Après confirmation et indexation réussie d'un nouveau document dans **Upload**, revenir sur cette page et cliquer sur **Actualiser l'index** : il doit apparaître dans le filtre. Relancer la recherche pour l'inclure dans les résultats.
 5. Arrêter Ollama et refaire une recherche sur les documents déjà indexés : cette page doit continuer à fonctionner. Seuls ChromaDB et le modèle d'embedding sont nécessaires.

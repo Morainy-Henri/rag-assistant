@@ -1,4 +1,11 @@
-# GUIDE D'INSTALLATION - Partie B1 (Jour 3)
+# GUIDE D'INSTALLATION - Partie B1 (Jour 3, archive)
+
+> **Guide historique : ne plus appliquer les étapes de remplacement/suppression ci-dessous.**
+> Elles concernent une ancienne livraison ZIP qui ne contient pas la recherche sémantique.
+> Pour la version actuelle, suivre le [README — récupération Git et redémarrage](README.md#récupérer-la-bonne-version-et-redémarrer).
+> Conserver le dossier `interface/` du dépôt ; ne pas le remplacer par `interface_B1.zip`.
+
+## Anciennes instructions (archive)
 
 > Ecrit pour PowerShell sous Windows, projet `rag-assistant`.
 > Suis les etapes DANS L'ORDRE. Ne saute pas l'etape 2 : c'est elle qui corrige

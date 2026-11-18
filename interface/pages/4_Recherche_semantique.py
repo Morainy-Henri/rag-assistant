@@ -69,26 +69,34 @@ with head:
 with refresh:
     theme.button("Actualiser l'index", full=True, on_click=clear_results)
 
+documents: list[dict] = []
+catalog_error: str | None = None
 try:
     documents = api_client.search_documents()
 except api_client.ApiError as exc:
-    clear_results()
-    st.error(exc.message)
-    theme.button("Réessayer", key="semantic_retry")
-    st.stop()
+    catalog_error = (
+        "L'API active ne propose pas la recherche sémantique (HTTP 404). "
+        "Récupérez la même version du dépôt pour l'API et l'interface, "
+        "puis redémarrez le backend."
+        if exc.status == 404 else exc.message
+    )
 
-if not documents:
+search_ready = catalog_error is None and bool(documents)
+if catalog_error is not None:
+    clear_results()
+    st.error(catalog_error)
+    theme.button("Réessayer", key="semantic_retry")
+elif not documents:
     clear_results()
     st.info("Aucun document indexé pour le moment. Déposez un document, puis confirmez son indexation.")
     if theme.button("Importer un document", primary=True):
         st.switch_page("pages/1_Upload.py")
-    st.stop()
-
-st.caption(
-    f"{len(documents)} document(s) indexé(s) · "
-    f"{sum(doc['chunks_count'] for doc in documents)} passages · "
-    "Recherche locale, sans appel à Ollama."
-)
+else:
+    st.caption(
+        f"{len(documents)} document(s) indexé(s) · "
+        f"{sum(doc['chunks_count'] for doc in documents)} passages · "
+        "Recherche locale, sans appel à Ollama."
+    )
 categories = [ALL_CATEGORIES] + sorted({doc["categorie"] for doc in documents})
 filenames = [ALL_DOCUMENTS] + sorted({doc["filename"] for doc in documents})
 # Un document supprimé ou une catégorie modifiée dans l'index ne laisse pas un
@@ -105,18 +113,19 @@ with st.form("semantic_search_form", border=False):
         max_chars=2000,
         value=None,
         key="semantic_query",
+        disabled=not search_ready,
     )
     cat, source, limit = st.columns([1.2, 1.8, 1], gap="small")
     with cat:
-        category = st.selectbox("Catégorie", categories, key="semantic_category")
+        category = st.selectbox("Catégorie", categories, key="semantic_category", disabled=not search_ready)
     with source:
         source_file = st.selectbox(
-            "Document", filenames, key="semantic_file",
+            "Document", filenames, key="semantic_file", disabled=not search_ready,
             help="Les filtres se combinent : le document doit appartenir à la catégorie choisie.",
         )
     with limit:
-        n_results = st.slider("Passages maximum", 1, 20, key="semantic_limit")
-    submitted = st.form_submit_button("Rechercher", type="primary")
+        n_results = st.slider("Passages maximum", 1, 20, key="semantic_limit", disabled=not search_ready)
+    submitted = st.form_submit_button("Rechercher", type="primary", disabled=not search_ready)
 
 theme.button("Effacer la recherche", key="semantic_clear", on_click=clear_search)
 
@@ -129,7 +138,9 @@ if submitted:
         "source_file": None if source_file == ALL_DOCUMENTS else source_file,
     }
     st.session_state["semantic_request"] = request
-    if not request["query"]:
+    if not search_ready:
+        st.warning("La recherche sera activée lorsque l'API et au moins un document indexé seront disponibles.")
+    elif not request["query"]:
         st.warning("Saisissez une recherche avant de continuer.")
     else:
         try:
@@ -179,5 +190,10 @@ if result is not None:
                     for hit in passages[1:]:
                         show_excerpt(hit)
             theme.divider()
-else:
+elif search_ready:
     st.caption("Décrivez votre besoin en langage naturel. Les résultats proviennent uniquement de l'index documentaire.")
+else:
+    st.caption(
+        "Le formulaire reste visible mais inactif. Après le démarrage de l'API "
+        "ou l'indexation d'un document, cliquez sur Actualiser l'index pour l'utiliser."
+    )

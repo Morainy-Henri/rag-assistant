@@ -23,7 +23,8 @@ interface/
 └── pages/
     ├── 1_Upload.py         → Upload & Classification en 4 étapes
     ├── 2_Questions.py      → Questions & Réponses (chat, filtres, sources)
-    └── 3_Dashboard.py      → Tableau de bord (statistiques réelles)
+    ├── 3_Dashboard.py      → Tableau de bord (statistiques réelles)
+    └── 4_Recherche_semantique.py → recherche de passages indexés, sans génération
 ```
 
 ## 2. Lancer
@@ -36,7 +37,7 @@ uvicorn src.api.main:app --host 127.0.0.1 --port 8000
 
 # 2. Interface
 pip install -r interface/requirements.txt
-streamlit run interface/app.py
+python -m streamlit run interface/app.py --server.address 0.0.0.0 --server.port 8501 --browser.gatherUsageStats false
 ```
 
 L'adresse de l'API se règle avec la variable `DOCUCLASSIF_API_URL`
@@ -44,6 +45,12 @@ L'adresse de l'API se règle avec la variable `DOCUCLASSIF_API_URL`
 
 Si le backend est arrêté, l'interface reste ouverte : la sidebar affiche
 « API hors ligne » et chaque page affiche une erreur lisible au lieu de planter.
+
+### Accéder à la recherche sémantique
+
+L'accueil affiche **`v1.1 · Recherche sémantique`** et le bouton **Ouvrir la recherche sémantique**. Le menu du même nom reste aussi dans la sidebar. Le formulaire est visible même sans API ou sans document indexé ; il reste inactif jusqu'à ce que le catalogue soit disponible et non vide. **Actualiser l'index** permet de le réactiver après résolution.
+
+Si ce bouton ou le repère de version manque après un pull, suivre les [instructions de branche et de redémarrage](../README.md#récupérer-la-bonne-version-et-redémarrer). Ne pas remplacer l'interface par une ancienne archive ZIP. Sous Windows, `lancer_ui.bat` fixe le port sur **8501** et signale une erreur si une ancienne instance l'occupe.
 
 ## 3. Upload & Classification (4 étapes)
 

@@ -11,7 +11,7 @@ APP_TAGLINE = (
     "Classification intelligente et assistant questions-réponses "
     "pour vos documents institutionnels"
 )
-APP_VERSION = "v1.0 · Jour 6"
+APP_VERSION = "v1.1 · Recherche sémantique"
 
 # Adresse de l'API FastAPI, vue depuis le serveur Streamlit (jamais depuis le navigateur).
 # Surchargeable avec la variable d'environnement DOCUCLASSIF_API_URL.

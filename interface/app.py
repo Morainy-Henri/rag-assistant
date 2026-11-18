@@ -15,7 +15,7 @@ import streamlit as st
 import api_client
 import nav
 import theme
-from config import APP_NAME, APP_TAGLINE, CATEGORIES
+from config import APP_NAME, APP_TAGLINE, APP_VERSION, CATEGORIES
 
 health, erreur = nav.setup("accueil", "Accueil", "◼")
 
@@ -33,6 +33,20 @@ else:
 theme.html(
     '<div style="display:flex;gap:.4rem;flex-wrap:wrap;margin:.2rem 0 .4rem 0">' + etat + "</div>"
 )
+st.caption(f"Version de l'interface : {APP_VERSION}")
+
+# Accès directs visibles dès l'accueil, même si la sidebar est repliée ou si
+# l'API est arrêtée. Les cartes ci-dessous restent purement descriptives.
+search, upload, questions = st.columns(3, gap="small")
+with search:
+    if theme.button("Ouvrir la recherche sémantique", key="home_search", primary=True, full=True):
+        st.switch_page("pages/4_Recherche_semantique.py")
+with upload:
+    if theme.button("Uploader un document", full=True):
+        st.switch_page("pages/1_Upload.py")
+with questions:
+    if theme.button("Poser une question", full=True):
+        st.switch_page("pages/2_Questions.py")
 
 # ---------------------------------------------------------------------------
 # Fonctionnalités
@@ -124,19 +138,6 @@ with col3:
             "orange",
         )
     )
-
-theme.divider()
-
-# ---------------------------------------------------------------------------
-# Actions
-# ---------------------------------------------------------------------------
-left, right, _ = st.columns([1, 1, 2], gap="small")
-with left:
-    if theme.button("Uploader un document", primary=True, full=True):
-        st.switch_page("pages/1_Upload.py")
-with right:
-    if theme.button("Poser une question", full=True):
-        st.switch_page("pages/2_Questions.py")
 
 if erreur:
     theme.error_box(erreur)
