@@ -1,31 +1,27 @@
-"""
-config.py — Constantes de l'interface DocuClassif AI (partie B1, Jour 6).
+"""Constantes de l'interface ; catégories partagées avec l'API et l'ingestion."""
 
-Les libellés de catégories doivent rester identiques à ceux de l'API
-(src/api/main.py, CATEGORIES) : c'est la clé de tous les filtres. Un test
-de tests/test_ui_b1.py vérifie cette correspondance.
-"""
+import sys
+from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+from src.categories import CATEGORY_DEFINITIONS, CATEGORY_DESCRIPTIONS, CATEGORY_LABELS
 
 APP_NAME = "DocuClassif AI"
 APP_TAGLINE = (
-    "Classification intelligente et assistant questions-réponses "
-    "pour vos documents institutionnels"
+    "Classification et assistant documentaire pour l'administration universitaire"
 )
-APP_VERSION = "v1.1 · Recherche sémantique"
+APP_VERSION = "v1.2 · Validation documentaire"
 
 # Adresse de l'API FastAPI, vue depuis le serveur Streamlit (jamais depuis le navigateur).
 # Surchargeable avec la variable d'environnement DOCUCLASSIF_API_URL.
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 
-# Les 5 catégories officielles, dans l'ordre de l'API, avec une description courte.
 CATEGORIES = [
-    {"label": "Règlements", "desc": "Lois, décrets, statuts"},
-    {"label": "Guides pratiques", "desc": "Manuels, tutoriels, FAQ"},
-    {"label": "Procédures", "desc": "Étapes, démarches"},
-    {"label": "Organisation & plannings", "desc": "Calendriers, plannings"},
-    {"label": "Formulaires & documents ponctuels", "desc": "Attestations, demandes"},
+    {"label": item["label"], "desc": item["summary"]}
+    for item in CATEGORY_DEFINITIONS
 ]
-CATEGORY_LABELS = [c["label"] for c in CATEGORIES]
 
 # Seuils de confiance de la page Upload (score entre 0 et 1).
 SEUIL_CONFIANCE_HAUTE = 0.80   # strictement au-dessus : catégorie proposée à confirmer

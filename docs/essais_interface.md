@@ -1,0 +1,78 @@
+# Essais via l'interface après un pull
+
+Les anciens scripts, jeux de stress et résultats de test ont été retirés. Ce parcours unique sert à vérifier les changements visibles, avec vos modèles locaux et votre index réel.
+
+## 1. Récupérer et lancer la bonne version
+
+Depuis le dépôt, conserver d'abord les éventuelles modifications locales :
+
+```bash
+git status --short
+git fetch origin
+git switch arena/a5ee285c-rag-assistant
+git pull --ff-only origin arena/a5ee285c-rag-assistant
+```
+
+Arrêter les anciennes consoles API et Streamlit, puis exécuter `start.bat` sous Windows. Si l'API est gérée séparément, la redémarrer puis lancer `lancer_ui.bat`. Ouvrir `http://localhost:8501` et actualiser le navigateur.
+
+**Repère attendu : `v1.2 · Validation documentaire`**, sur l'accueil et dans la sidebar. Aucun nouveau paquet n'est nécessaire si le projet fonctionnait déjà. Les anciens noms de catégories sont reconnus ; ne pas reconstruire l'index pour les renommer.
+
+Le modèle Ollama `llama3.2` est nécessaire pour les estimations et les réponses rédigées. ChromaDB et le modèle d'embedding local sont nécessaires pour indexer et rechercher. Si l'index n'existe pas encore, voir le README ; ne pas utiliser `--rebuild` sur des uploads à conserver.
+
+## 2. Vérifier la distinction des catégories
+
+Sur l'accueil, puis dans **Upload → Proposition → Distinguer les cinq catégories**, vérifier les définitions et les exemples :
+
+| Document / fonction dominante | Catégorie attendue |
+| --- | --- |
+| Règlement des examens : droits, interdictions, sanctions | Textes réglementaires |
+| Guide expliquant les aides et donnant des conseils | Guides d'information |
+| Notice détaillant comment déposer une demande précise | Démarches administratives |
+| Calendrier universitaire, organigramme ou compte rendu | Organisation et calendriers |
+| Demande vierge avec identité, champs et signature | Formulaires à remplir |
+
+Une date dans un guide ne suffit pas à en faire un calendrier. Un guide qui cite quelques étapes n'est pas forcément une démarche. Le titre seul ne décide pas : vérifier la fonction principale et corriger manuellement si nécessaire.
+
+Dans **Recherche sémantique**, filtrer un document déjà indexé par sa nouvelle catégorie. Il doit rester trouvable, même si l'index avait été créé avec les anciens libellés. Vérifier aussi les filtres de **Questions** et les catégories du **Tableau de bord**.
+
+## 3. Document administratif universitaire
+
+1. Dans **Upload**, cliquer sur **Charger un exemple**, puis **Analyser le document**.
+2. Dans l'extraction et la proposition, vérifier que l'adéquation au domaine est affichée séparément de la confiance dans la catégorie.
+3. Vérifier la justification et la catégorie suggérée ; aucune valeur précise de score n'est imposée.
+4. Confirmer ou corriger la catégorie. Vérifier le nombre de passages et le message d'indexation réelle.
+
+Les pourcentages sont des **estimations non calibrées du modèle**, pas une précision mesurée sur le corpus.
+
+## 4. Hors domaine : alerter, puis respecter le choix humain
+
+Dans **Upload → Extrait de texte**, coller par exemple :
+
+```text
+GUIDE DE CUISINE — RISOTTO AUX CHAMPIGNONS
+Ce guide explique comment préparer un risotto à la maison. Pour deux personnes,
+prévoir 180 grammes de riz et des champignons. Ajouter le bouillon progressivement
+et remuer pendant 17 minutes. Laisser reposer deux minutes avant de servir.
+Ces conseils de cuisine ne concernent ni une université ni une démarche administrative.
+```
+
+1. Analyser, puis continuer vers la proposition. Vérifier l'avertissement **Hors du périmètre Administration universitaire**, son **pourcentage estimé hors domaine** et sa justification. Un score de catégorie élevé ne doit pas masquer cet avertissement.
+2. Avant confirmation, ouvrir **Recherche sémantique** : cet upload en attente ne doit pas être dans les sources de l'index.
+3. Revenir dans **Upload**. Aucune catégorie ne doit être présélectionnée pour un document hors domaine. Le bouton **Valider et utiliser ce document** reste inactif tant qu'une catégorie n'est pas choisie.
+4. Choisir **Guides d'information**, puis **Valider et utiliser ce document**. Cette validation doit être acceptée malgré l'avertissement initial.
+5. Après **indexation réussie**, ouvrir **Recherche sémantique**, actualiser, sélectionner le nouveau fichier et sa catégorie. Rechercher « durée de cuisson du risotto » : le passage du document doit être utilisable.
+6. Dans **Questions**, sélectionner ce fichier et demander « D'après ce guide, pendant combien de minutes faut-il remuer le risotto ? ». Vérifier la réponse dans les sources : le document indique **17 minutes**. L'assistant ne doit pas rejeter le document pour son seul avertissement initial, ni présenter la recette comme une règle universitaire.
+
+Le registre conserve le signalement initial et la validation manuelle. Le domaine reste un avertissement : aucune exclusion cachée n'est appliquée aux passages d'un document confirmé et indexé.
+
+## 5. Incertitude et panne technique
+
+- **Domaine à vérifier** : une adéquation estimée de 40 % à moins de 70 % demande un choix manuel. Ce n'est pas une certitude de hors-domaine.
+- **Modèle indisponible ou réponse invalide** : aucun pourcentage de domaine n'est inventé ; la catégorie est à choisir manuellement si elle n'a pas pu être évaluée. L'import et la confirmation restent possibles.
+- **Indexation impossible** : le message doit dire « confirmé, mais pas encore indexé », sans prétendre que le document est utilisable. Après rétablissement de ChromaDB / des embeddings, cliquer sur **Réessayer l'indexation** ; la catégorie validée reste celle choisie par l'utilisateur.
+- **API arrêtée / index vide** : la page de recherche reste visible, avec formulaire inactif et message explicite. Après rétablissement, **Actualiser l'index** réactive le formulaire.
+- **Navigation** : fermer et rouvrir la sidebar, sur grand écran puis fenêtre étroite ; aucune page ne doit devenir inaccessible.
+
+## 6. Retour utile
+
+Pour chaque anomalie, noter le repère de version, la page, les actions, le message affiché et le fichier concerné. Joindre une capture sans données sensibles. Pour une mauvaise réponse, comparer aussi les sources ; ne pas confondre une erreur du moteur avec une information absente du document.

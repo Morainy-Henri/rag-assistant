@@ -43,9 +43,9 @@ TONES = {
 # Correspondance catégorie -> ton. Clés en minuscules et sans accents, pour
 # accepter les libellés courts de la maquette ET les libellés complets de l'API.
 _CATEGORY_TONE_KEYS = {
-    "reglements": "indigo",
-    "guides pratiques": "teal",
-    "procedures": "orange",
+    "textes reglementaires": "indigo",
+    "guides d'information": "teal",
+    "demarches administratives": "orange",
     "organisation": "blue",
     "formulaires": "pink",
 }

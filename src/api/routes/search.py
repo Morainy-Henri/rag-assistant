@@ -8,7 +8,7 @@ import time
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from src.ingestion.ingest import CATEGORIES
+from src.categories import CATEGORY_LABELS as CATEGORIES, normalize_category
 from src.rag.retriever import SearchUnavailableError, get_retriever
 
 router = APIRouter(prefix="/api/search", tags=["Recherche"])
@@ -47,9 +47,11 @@ class SearchResponse(BaseModel):
     filtre: str
 
 
-def validate_category(category: str | None) -> None:
+def validate_category(category: str | None) -> str | None:
+    category = normalize_category(category) if category else None
     if category and category not in CATEGORIES:
-        raise HTTPException(status_code=400, detail=f"Catégorie invalide. Choix : {sorted(CATEGORIES)}")
+        raise HTTPException(status_code=400, detail=f"Catégorie invalide. Choix : {CATEGORIES}")
+    return category
 
 
 def unavailable_error(exc: Exception) -> HTTPException:
@@ -65,7 +67,7 @@ def unavailable_error(exc: Exception) -> HTTPException:
 @router.get("/documents", response_model=list[IndexedDocument])
 def indexed_documents(category: str | None = Query(default=None)) -> list[IndexedDocument]:
     """Filtres à jour, construits exclusivement à partir des métadonnées de l'index."""
-    validate_category(category)
+    category = validate_category(category)
     try:
         documents = get_retriever().indexed_documents()
         return [
@@ -82,13 +84,13 @@ def semantic_search(request: SearchRequest) -> SearchResponse:
     query = request.query.strip()
     if not query:
         raise HTTPException(status_code=422, detail="Saisissez une recherche non vide.")
-    validate_category(request.category)
+    category = validate_category(request.category)
     started = time.perf_counter()
     try:
         chunks = get_retriever().search(
             question=query,
             n_results=request.n_results,
-            category=request.category,
+            category=category,
             source_file=request.source_file,
         )
         hits = [SearchHit(
@@ -101,8 +103,8 @@ def semantic_search(request: SearchRequest) -> SearchResponse:
             similarite=chunk["similarite"],
         ) for chunk in chunks]
         filters = []
-        if request.category:
-            filters.append(f"catégorie={request.category}")
+        if category:
+            filters.append(f"catégorie={category}")
         if request.source_file:
             filters.append(f"fichier={request.source_file}")
         elapsed = round((time.perf_counter() - started) * 1000, 1)

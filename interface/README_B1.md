@@ -1,114 +1,53 @@
-# DocuClassif AI — Interface (partie B1, Jour 6)
+# DocuClassif AI — Interface
 
-Interface Streamlit branchée sur l'API FastAPI locale (`src/api/main.py`).
-Design sobre (fond blanc, cartes fines, palette par catégorie), icônes SVG inline.
-Aucune ressource externe : l'interface fonctionne sans internet.
+Interface Streamlit connectée à l'API FastAPI locale, dédiée à l'administration universitaire. Pas de ressource graphique distante ni d'envoi de documents à un service cloud.
 
-Les données ne sont plus simulées : tout ce qui s'affiche vient de l'API, ou
-affiche un message d'erreur si l'API ne répond pas.
+## Lancement
 
----
-
-## 1. Structure
-
-```
-interface/
-├── app.py                  → accueil (état de l'API, catégories, démarrage rapide)
-├── nav.py                  → sidebar commune (navigation, état réel de l'API)
-├── theme.py                → design system (palette, icônes, composants HTML)
-├── config.py               → constantes : catégories, seuils de confiance, URL de l'API
-├── api_client.py           → seul module qui appelle l'API (requests, timeouts, messages d'erreur)
-├── assets/style.css        → CSS du design system
-├── .streamlit/config.toml  → thème clair, toolbar masquée
-└── pages/
-    ├── 1_Upload.py         → Upload & Classification en 4 étapes
-    ├── 2_Questions.py      → Questions & Réponses (chat, filtres, sources)
-    ├── 3_Dashboard.py      → Tableau de bord (statistiques réelles)
-    └── 4_Recherche_semantique.py → recherche de passages indexés, sans génération
-```
-
-## 2. Lancer
-
-Dans cet ordre, depuis la racine du projet :
+Depuis la racine, avec l'environnement virtuel activé :
 
 ```bash
-# 1. Backend (Ollama doit tourner pour les vraies réponses)
-uvicorn src.api.main:app --host 127.0.0.1 --port 8000
+# Backend ; Ollama est requis pour classer et rédiger les réponses.
+python -m uvicorn src.api.main:app --host 0.0.0.0 --port 8000
 
-# 2. Interface
-pip install -r interface/requirements.txt
+# Interface, dans une autre console.
 python -m streamlit run interface/app.py --server.address 0.0.0.0 --server.port 8501 --browser.gatherUsageStats false
 ```
 
-L'adresse de l'API se règle avec la variable `DOCUCLASSIF_API_URL`
-(par défaut `http://127.0.0.1:8000`).
+Sous Windows : `start.bat` pour l'ensemble, ou `lancer_ui.bat` si l'API est gérée séparément. `DOCUCLASSIF_API_URL` règle l'adresse de l'API **vue du serveur Streamlit**, par défaut `http://127.0.0.1:8000`.
 
-Si le backend est arrêté, l'interface reste ouverte : la sidebar affiche
-« API hors ligne » et chaque page affiche une erreur lisible au lieu de planter.
+Repère actuel : **`v1.2 · Validation documentaire`**. Si ce repère manque après un pull, vérifier la [branche et le redémarrage](../docs/essais_interface.md#1-récupérer-et-lancer-la-bonne-version). Ne pas recopier une ancienne archive ZIP.
 
-### Accéder à la recherche sémantique
+## Pages
 
-L'accueil affiche **`v1.1 · Recherche sémantique`** et le bouton **Ouvrir la recherche sémantique**. Le menu du même nom reste aussi dans la sidebar. Le formulaire est visible même sans API ou sans document indexé ; il reste inactif jusqu'à ce que le catalogue soit disponible et non vide. **Actualiser l'index** permet de le réactiver après résolution.
+| Fichier | Rôle |
+| --- | --- |
+| `app.py` | Accueil, accès directs, état de l'API et cinq catégories |
+| `pages/1_Upload.py` | Dépôt → extraction → catégorie et domaine → confirmation / indexation |
+| `pages/2_Questions.py` | Conversation, filtres catégorie/fichier, sources intégrales |
+| `pages/3_Dashboard.py` | Statistiques documentaires réelles et export CSV |
+| `pages/4_Recherche_semantique.py` | Passages de l'index, sans génération par Ollama |
 
-Si ce bouton ou le repère de version manque après un pull, suivre les [instructions de branche et de redémarrage](../README.md#récupérer-la-bonne-version-et-redémarrer). Ne pas remplacer l'interface par une ancienne archive ZIP. Sous Windows, `lancer_ui.bat` fixe le port sur **8501** et signale une erreur si une ancienne instance l'occupe.
+`nav.py` fournit la sidebar refermable/rouvrable ; `theme.py` et `assets/style.css` fournissent le style. `api_client.py` centralise les appels HTTP. `config.py` importe les catégories depuis le référentiel partagé `src/categories.py`.
 
-## 3. Upload & Classification (4 étapes)
+## Catégories et validation
 
-| Étape | Ce qui se passe | Route API |
-|---|---|---|
-| 1. Dépôt | Fichier PDF / DOCX / TXT, ou texte collé, ou « Charger un exemple » | — |
-| 2. Extraction | Aperçu du texte extrait | `POST /api/upload` |
-| 3. Proposition | Catégorie proposée selon la confiance (voir ci-dessous) | `POST /api/upload` |
-| 4. Confirmation | Indexation du document, nombre de chunks | `POST /api/confirm` |
+Les cinq catégories sont définies par leur fonction : **Textes réglementaires**, **Guides d'information**, **Démarches administratives**, **Organisation et calendriers**, **Formulaires à remplir**. L'aide **Distinguer les cinq catégories** précise les frontières. Les anciens libellés sont reconnus par le backend et les filtres, sans réindexation.
 
-Trois cas selon le score de confiance (seuils dans `config.py`) :
+La confiance dans la catégorie est distincte de l'adéquation au domaine administratif universitaire. Le pourcentage hors domaine est une estimation non calibrée du modèle, pas une probabilité mesurée. L'extraction et la proposition signalent les cas hors domaine ou incertains.
 
-| Confiance | Affichage | Action |
-|---|---|---|
-| > 80 % | Catégorie proposée, confiance élevée | Confirmer, ou Changer de catégorie |
-| 60 % à 80 % | Alternatives avec leurs probabilités | Choisir dans la liste, puis valider |
-| < 60 % | « Confiance trop faible », aucune catégorie préchoisie | Choix manuel obligatoire (bouton inactif tant que rien n'est choisi) |
+**Un avertissement ne bloque pas la confirmation.** L'utilisateur choisit explicitement une catégorie, puis **Valider et utiliser ce document**. Après indexation réussie, ce document est disponible dans la recherche et les questions, même s'il avait été signalé hors domaine. Un upload en attente n'est pas utilisé. Le registre conserve l'analyse initiale et la validation manuelle.
 
-Un document confirmé mais non indexé (ChromaDB ou embeddings indisponibles) est
-signalé comme tel. Une classification de secours (modèle local injoignable) est
-signalée comme « indicative ».
+Si le modèle ne répond pas, aucun score de domaine fictif n'est affiché ; le choix manuel reste possible. Si l'indexation échoue, le document est marqué non indexé, avec **Réessayer l'indexation** : la validation ne suffit pas à prétendre qu'il est déjà utilisable.
 
-## 4. Questions & Réponses
+## Recherche et disponibilité
 
-- Chat avec historique pendant la session ; « Réinitialiser » vide la conversation.
-- Périmètre : tous les documents, une catégorie, ou un fichier confirmé (`POST /api/query`).
-- Nombre de sources affichées : 1 à 20 (par défaut 4).
-- Chaque réponse affiche ses sources (fichier, catégorie, extrait) et la latence.
-- Si le moteur RAG n'est pas disponible, la réponse est signalée comme « mode dégradé ».
-- Si l'API tombe, l'erreur s'affiche dans la conversation et la saisie reste disponible.
+L'accueil comporte **Ouvrir la recherche sémantique**, même si la sidebar est repliée. Le formulaire reste visible mais inactif si l'API / l'index est indisponible ou vide ; **Actualiser l'index** relit les sources après résolution. Les filtres viennent uniquement de ChromaDB, les résultats sont regroupés par source et la similarité n'est pas une probabilité d'exactitude.
 
-## 5. Tableau de bord
+Les questions utilisent les passages indexés et citent les extraits. Une panne du moteur est signalée, pas remplacée par une réponse simulée. Le tableau de bord lit les données exposées par l'API et n'invente pas de statistiques d'activité.
 
-Lit `/api/health`, `/api/categories` et `/api/documents` :
+## Essais après un pull
 
-- documents, chunks indexés, documents non indexés, catégories couvertes ;
-- chunks par catégorie (graphique) et documents par catégorie ;
-- documents récemment ajoutés ; export CSV de la liste ;
-- bloc « qualité du système » (modèles, état de l'API).
+Les anciens scripts de test ont été supprimés. Suivre le [parcours unique dans l'interface](../docs/essais_interface.md), notamment le cas hors domaine → validation manuelle → recherche / question.
 
-L'API n'expose ni historique de questions ni historique de classifications :
-ces indicateurs ne sont pas affichés.
-
-## 6. Tests
-
-```bash
-python tests/test_ui_b1.py
-```
-
-Le script lance les pages Streamlit avec un faux client API (aucun backend ni
-Ollama requis) et vérifie : les trois cas de confiance, les étapes de l'upload,
-le chat et ses filtres, les pannes de l'API, les chiffres du tableau de bord,
-et l'absence de ressource externe. Le script affiche le nombre de tests réussis et un code de sortie non nul en cas d'échec.
-
-Le parcours complet dans le navigateur (upload → confirmation → question → réponse)
-se fait contre le vrai backend ; voir `TESTER_B1.md`.
-
-## 7. Contrat avec l'API
-
-Les routes et formats sont décrits dans `docs/api_contract.md`. Les libellés de
-catégories de `config.py` doivent rester identiques à ceux de l'API (un test le vérifie).
+Contrat backend : [`docs/api_contract.md`](../docs/api_contract.md).

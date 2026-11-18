@@ -134,6 +134,15 @@ code {
 }
 [data-testid="stBaseButton-primary"]:hover { background: #4338ca !important; border-color: #4338ca !important; }
 .stButton > button:not([kind="primary"]):hover { border-color: #c7c7ef !important; }
+/* La confirmation sans catégorie doit aussi paraître inactive, pas seulement l'être. */
+.stButton > button:disabled, .stFormSubmitButton > button:disabled,
+[data-testid="stBaseButton-primary"]:disabled {
+  background: #f4f4f5 !important;
+  border-color: var(--border) !important;
+  color: var(--faint) !important;
+  box-shadow: none;
+  cursor: not-allowed;
+}
 
 /* ---------- Champs / filtres ---------- */
 [data-baseweb="select"] > div, [data-baseweb="input"], .stTextInput input, .stNumberInput input {

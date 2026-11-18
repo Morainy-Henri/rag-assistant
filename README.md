@@ -25,16 +25,15 @@ rag-assistant/
 │   └── processed/    # Données préparées
 ├── src/
 │   ├── ingestion/    # Extraction et découpage existants
-│   ├── rag/          # Réservé à la logique RAG
+│   ├── rag/          # Classification, récupération et génération locales
 │   └── api/          # API FastAPI et routes
-├── interface/        # Réservé à l'interface
-├── tests/
+├── interface/        # Application Streamlit
 ├── docs/
 ├── requirements.txt
 └── venv/             # Environnement local, à créer sur chaque machine
 ```
 
-Les deux petits PDF de test du dépôt ont été conservés dans `data/raw/` sous des noms distincts. Les autres fichiers de données, l'environnement virtuel et les secrets ne sont pas versionnés.
+Le corpus de référence est conservé dans `data/raw/` et `data/processed/`. Les uploads, l'index ChromaDB local, l'environnement virtuel et les secrets ne sont pas versionnés.
 
 ## Installation
 
@@ -135,7 +134,7 @@ Lancement manuel de l'interface, depuis la racine avec l'environnement virtuel a
 python -m streamlit run interface/app.py --server.address 0.0.0.0 --server.port 8501 --browser.gatherUsageStats false
 ```
 
-Ouvrir `http://localhost:8501` et actualiser la page du navigateur. L'accueil et la sidebar doivent afficher **`v1.1 · Recherche sémantique`**. Si ce repère manque, vérifier la branche, le dossier lancé et l'ancienne console encore ouverte.
+Ouvrir `http://localhost:8501` et actualiser la page du navigateur. L'accueil et la sidebar doivent afficher **`v1.2 · Validation documentaire`**. Si ce repère manque, vérifier la branche, le dossier lancé et l'ancienne console encore ouverte.
 
 ### Essayer depuis l'interface
 
@@ -148,6 +147,41 @@ Ouvrir `http://localhost:8501` et actualiser la page du navigateur. L'accueil et
 
 Si l'index initial n'existe pas encore, le créer une seule fois avec `python src/ingestion/ingest.py`. **Ne pas utiliser `--rebuild` sur un index contenant des uploads à conserver.** Le modèle d'embedding doit déjà être disponible en cache pour fonctionner hors connexion. Une indisponibilité technique est signalée explicitement ; aucun résultat simulé n'est servi.
 
-Contrat backend : [`POST /api/search` et `GET /api/search/documents`](docs/api_contract.md#recherche-sémantique-sans-ollama). Contrôle technique optionnel : `python tests/api_smoke.py --check-search --timeout 180` (index et embeddings requis, pas Ollama).
+Contrat backend : [`POST /api/search` et `GET /api/search/documents`](docs/api_contract.md#recherche-sémantique-sans-ollama). Parcours de validation : [essais via l'interface après un pull](docs/essais_interface.md).
 
-Le reste de la refonte UI, les catégories, le contrôle du domaine des uploads, la gestion globale des fichiers/doublons et le nettoyage des anciens tests restent des chantiers séparés, en attente de validation.
+## Catégories distinctes, partagées par toute l'application
+
+Les cinq familles sont définies par la **fonction principale** du document, pas par un mot isolé de son titre. Le référentiel unique est `src/categories.py`, utilisé par l'interface, le classifieur, l'API, l'ingestion et les filtres.
+
+| Catégorie actuelle | Frontière / exemples | Ancien libellé reconnu |
+| --- | --- | --- |
+| **Textes réglementaires** | Fixe les règles collectives, droits, interdictions et sanctions ; pas une démarche individuelle. | Règlements |
+| **Guides d'information** | Explique et conseille : guide des bourses, livret étudiant, FAQ ; pas principalement une demande à exécuter. | Guides pratiques |
+| **Démarches administratives** | Décrit les actions, pièces et destinataires pour une opération précise ; pas un simple tableau de dates. | Procédures |
+| **Organisation et calendriers** | Décrit le fonctionnement, les structures, les dates ou un compte rendu ; pas un règlement général. | Organisation & plannings |
+| **Formulaires à remplir** | Support individuel à compléter / signer : demande vierge, attestation type, convention ; plus de fourre-tout « documents ponctuels ». | Formulaires & documents ponctuels |
+
+Dans **Upload → Proposition**, l'aide **Distinguer les cinq catégories** détaille ces limites. Le prompt applique les mêmes règles de départage et ne force pas une catégorie si le contenu reste ambigu.
+
+**Compatibilité : aucune réindexation nécessaire.** Le registre et les métadonnées historiques sont normalisés en lecture ; un filtre recherche ensemble l'ancien et le nouveau nom. Les nouveaux documents utilisent le nouveau libellé. Les anciens noms restent acceptés par l'API. Le contenu et les vecteurs des documents existants ne sont pas supprimés ni recalculés pour ce renommage.
+
+## Domaine administratif universitaire et choix humain
+
+L'upload évalue séparément :
+
+- la **fonction documentaire** et la confiance estimée dans la catégorie ;
+- l'**adéquation au domaine administratif universitaire**, avec justification et pourcentage estimé hors domaine.
+
+Un guide de cuisine peut avoir une catégorie de type guide avec une confiance élevée, tout en étant hors domaine. Le pourcentage hors domaine n'est donc **pas** `100 − confiance catégorie` : il est calculé à partir du score d'adéquation distinct renvoyé par le modèle local. Les scores sont des **estimations non calibrées**, pas une mesure de précision ni une proportion exacte du texte. L'analyse porte sur au plus 6 000 caractères, répartis entre début, milieu et fin pour un document long.
+
+Adéquation au moins 70 % : dans le domaine ; de 40 % à moins de 70 % : **Domaine à vérifier** ; moins de 40 % : **Hors du périmètre Administration universitaire**. Le pourcentage estimé hors domaine est affiché dans les deux derniers cas, séparément du score de catégorie. Si Ollama est indisponible ou renvoie une évaluation invalide, le domaine est **indisponible**, sans pourcentage inventé ; le choix manuel reste possible.
+
+**L'avertissement n'est pas un veto.** Pour un document hors domaine, incertain ou non évalué, aucune catégorie n'est présélectionnée : l'utilisateur choisit une des cinq catégories, puis clique sur **Valider et utiliser ce document**. `/api/confirm` respecte ce choix, conserve la validation manuelle et l'analyse initiale dans le registre, puis tente l'indexation normale. Il n'y a pas de filtre caché excluant les documents signalés hors domaine.
+
+Après **indexation réussie**, ce document est utilisable dans **Recherche sémantique** et **Questions**, malgré l'avertissement initial. Le prompt RAG autorise l'exploitation de ses extraits sans présenter leur contenu externe comme une règle universitaire. Un upload non confirmé n'est pas utilisé ; une confirmation dont l'indexation échoue n'est pas présentée comme déjà utilisable. Le bouton **Réessayer l'indexation** permet de conserver le choix humain après rétablissement du moteur.
+
+## Essais après chaque pull
+
+Les anciens scripts de test, jeux de stress, résultats et lanceurs de vérification ont été retirés. Un seul [parcours d'essai via l'interface](docs/essais_interface.md) regroupe les vérifications visibles : catégories, hors domaine, validation manuelle, recherche, questions, reprise après panne et navigation.
+
+La gestion globale des fichiers en CRUD, les doublons et le reste de la refonte UI restent des chantiers séparés ; ils ne font pas partie de cette livraison.

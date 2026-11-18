@@ -2,6 +2,12 @@
 
 Base URL locale par défaut : `http://127.0.0.1:8000`. Toutes les réponses sont en JSON, sauf le formulaire d'upload (`multipart/form-data`). Les noms de champs ci-dessous reflètent l'API actuelle.
 
+## Référentiel des catégories
+
+Définitions partagées : `src/categories.py`. Les cinq libellés actuels sont **Textes réglementaires**, **Guides d'information**, **Démarches administratives**, **Organisation et calendriers**, **Formulaires à remplir**.
+
+Les anciens noms `Règlements`, `Guides pratiques`, `Procédures`, `Organisation & plannings` et `Formulaires & documents ponctuels` restent acceptés et sont normalisés. Les filtres ChromaDB recherchent les deux noms ensemble ; aucune migration destructive ni réindexation n'est requise. Les réponses et les nouvelles indexations utilisent les noms actuels.
+
 ## `GET /api/health`
 
 Réponse `200` :
@@ -14,11 +20,11 @@ Réponse `200` :
   "nb_documents": 16,
   "nb_chunks": 200,
   "categories": {
-    "Règlements": 4,
-    "Guides pratiques": 4,
-    "Procédures": 3,
-    "Organisation & plannings": 3,
-    "Formulaires & documents ponctuels": 2
+    "Textes réglementaires": 4,
+    "Guides d'information": 4,
+    "Démarches administratives": 3,
+    "Organisation et calendriers": 3,
+    "Formulaires à remplir": 2
   }
 }
 ```
@@ -31,18 +37,36 @@ Envoyer un fichier avec le champ de formulaire `file` (PDF, TXT ou DOCX; maximum
 
 ```json
 {
-  "categorie": "Guides pratiques",
+  "categorie": "Guides d'information",
   "confiance": 0.93,
   "justification": "...",
   "alternatives": [],
-  "needs_confirmation": false,
+  "needs_confirmation": true,
+  "classification_disponible": true,
+  "domaine": {
+    "statut": "dans_domaine",
+    "pourcentage_hors_domaine": 5.0,
+    "justification": "Explique une aide destinée aux étudiants et ses conditions administratives.",
+    "methode": "modele_local"
+  },
   "file_id": "a1b2c3d4",
   "filename": "guide.txt",
   "text_preview": "..."
 }
 ```
 
-`filename` est le nom d'origine. Le `file_id` doit être transmis à `/api/confirm`. Le classifieur de cette route doit être remplacé par l'intégration A1 lorsqu'elle sera prête; l'interface doit permettre de choisir/confirmer explicitement la catégorie.
+`filename` est le nom d'origine. Le `file_id` doit être transmis à `/api/confirm`. Un seul appel à Ollama évalue la fonction documentaire, ses alternatives et le domaine. `needs_confirmation` est toujours vrai : rien n'est indexé à l'upload.
+
+### Évaluation du domaine, indépendante de la catégorie
+
+- `domaine.statut` : `dans_domaine` (adéquation ≥ 0,70), `a_verifier` (0,40 ≤ adéquation < 0,70), `hors_domaine` (adéquation < 0,40), ou `indisponible`.
+- `pourcentage_hors_domaine = 100 × (1 − adéquation)`, arrondi à une décimale, entre 0 et 100. Ce n'est **pas** le complément de `confiance`, ni un score calibré ou une proportion mesurée du texte.
+- `methode` : `modele_local` ou `indisponible`. L'analyse porte sur au plus 6 000 caractères de texte (début, milieu, fin si nécessaire).
+- Réponse de modèle absente / JSON invalide : upload accepté avec `classification_disponible: false`, `categorie: "Inconnu"`, `confiance: 0`, alternatives vides, domaine `indisponible` et pourcentage `null`. Aucune pseudo-confiance lexicale n'est inventée.
+- Score de domaine absent / invalide mais catégorie exploitable : la catégorie peut rester proposée, mais le domaine est `indisponible`, pourcentage `null`. Ces dimensions restent distinctes.
+- `hors_domaine`, `a_verifier` et `indisponible` demandent un choix manuel dans l'interface, **sans bloquer** `/api/confirm`. Un type de document peut être reconnu avec une confiance élevée tout en étant hors domaine.
+
+L'analyse initiale est conservée dans un fichier associé à l'upload, sous `data/uploads/` (ignoré par Git), puis dans l'entrée du registre lors de la confirmation.
 
 Erreurs importantes : `400` (extension non supportée), `413` (fichier > 20 Mo), `422` (fichier illisible ou texte exploitable insuffisant).
 
@@ -53,7 +77,7 @@ Corps JSON :
 ```json
 {
   "file_id": "a1b2c3d4",
-  "categorie": "Guides pratiques"
+  "categorie": "Guides d'information"
 }
 ```
 
@@ -65,13 +89,20 @@ Réponse `200` après indexation réussie :
   "message": "...",
   "file_id": "a1b2c3d4",
   "source_file": "a1b2c3d4_guide.txt",
-  "categorie": "Guides pratiques",
+  "categorie": "Guides d'information",
   "indexe": true,
-  "chunks_count": 1
+  "nb_chunks": 1,
+  "validation_manuelle": true
 }
 ```
 
-Utiliser `source_file` (nom stocké, préfixé par l'identifiant) comme valeur du filtre fichier de `/api/query`; ne pas utiliser le seul nom d'origine. Erreurs : `400` (catégorie ou identifiant invalide), `404` (upload temporaire absent), `422` (texte inexploitable), `503` (ChromaDB, modèle d'embedding ou index indisponible).
+Utiliser `source_file` (nom stocké, préfixé par l'identifiant) comme filtre fichier de `/api/query` ou `/api/search`, pas le seul nom d'origine.
+
+La catégorie choisie par l'utilisateur est prioritaire sur la suggestion et sur l'avertissement de domaine. Le registre conserve `validation_manuelle: true` et, lorsqu'elle existe, `classification_initiale` avec l'évaluation d'origine. Un document signalé hors domaine puis confirmé suit l'indexation normale et n'est pas exclu des recherches ou du RAG. Les passages pertinents peuvent être utilisés, sans transformer leur contenu externe en règle universitaire.
+
+Une indexation impossible donne une confirmation `200` avec `indexe: false`, `nb_chunks: 0` et un message précisant que le document n'est pas encore utilisable. L'utilisateur peut réessayer la confirmation après réparation du moteur, sans reclassement automatique imposé. Les nouveaux essais du même upload mettent à jour ses chunks au lieu de les dupliquer.
+
+Erreurs de requête : `400` (catégorie ou identifiant invalide), `404` (upload temporaire absent). Une confirmation sans ancien fichier d'analyse reste autorisée.
 
 ## `POST /api/query`
 
@@ -81,12 +112,12 @@ Corps JSON :
 {
   "question": "Quelles sont les règles de prêt à la bibliothèque ?",
   "n_results": 4,
-  "category": "Règlements",
+  "category": "Textes réglementaires",
   "source_file": "06_reglement_bibliotheque.txt"
 }
 ```
 
-`question` est obligatoire (1–2000 caractères). `n_results` est facultatif (1–20, défaut 4); `category` et `source_file` sont facultatifs et peuvent être combinés. La catégorie doit correspondre exactement à l'une des cinq valeurs retournées par `/api/categories`.
+`question` est obligatoire (1–2000 caractères). `n_results` est facultatif (1–20, défaut 4); `category` et `source_file` sont facultatifs et peuvent être combinés. La catégorie doit être l'une des cinq valeurs retournées par `/api/categories`, ou un ancien alias reconnu. La réponse utilise le nouveau libellé.
 
 Réponse `200` :
 
@@ -95,9 +126,9 @@ Réponse `200` :
   "question": "...",
   "reponse": "...",
   "sources": [
-    {"fichier": "06_reglement_bibliotheque.txt", "categorie": "Règlements", "extrait": "..."}
+    {"fichier": "06_reglement_bibliotheque.txt", "categorie": "Textes réglementaires", "extrait": "..."}
   ],
-  "filtre": "catégorie=Règlements + fichier=06_reglement_bibliotheque.txt",
+  "filtre": "catégorie=Textes réglementaires + fichier=06_reglement_bibliotheque.txt",
   "temps_ms": 1234.5,
   "nb_chunks_trouves": 2
 }
@@ -119,7 +150,7 @@ Exemple de format (`200`) :
 
 ```json
 [
-  {"filename": "02_guide_bourses.txt", "categorie": "Guides pratiques", "chunks_count": 17}
+  {"filename": "02_guide_bourses.txt", "categorie": "Guides d'information", "chunks_count": 17}
 ]
 ```
 
@@ -133,7 +164,7 @@ Corps JSON :
 {
   "query": "une aide financière pour poursuivre mes études",
   "n_results": 5,
-  "category": "Guides pratiques",
+  "category": "Guides d'information",
   "source_file": "02_guide_bourses.txt"
 }
 ```
@@ -148,7 +179,7 @@ Exemple de format de réponse (`200`, valeurs illustratives) :
   "resultats": [
     {
       "fichier": "02_guide_bourses.txt",
-      "categorie": "Guides pratiques",
+      "categorie": "Guides d'information",
       "extrait": "Texte intégral du passage récupéré…",
       "section": "2.2 La bourse sociale",
       "chunk_index": 3,
@@ -159,7 +190,7 @@ Exemple de format de réponse (`200`, valeurs illustratives) :
   "nb_resultats": 1,
   "nb_documents": 1,
   "temps_ms": 42.5,
-  "filtre": "catégorie=Guides pratiques + fichier=02_guide_bourses.txt"
+  "filtre": "catégorie=Guides d'information + fichier=02_guide_bourses.txt"
 }
 ```
 
@@ -176,4 +207,4 @@ Exemple de format de réponse (`200`, valeurs illustratives) :
 - `/api/documents` renvoie une liste d'objets `filename`, `categorie`, `date_ajout`, `type_original`, `chunks_count`. Le paramètre `?category=...` filtre la liste.
 - Le dashboard doit utiliser ces routes pour afficher les statistiques documentaires, et `/api/health` pour l'état de l'API.
 
-Les erreurs FastAPI de validation sont typiquement `{"detail": [...]}` (422); les erreurs de route utilisent `{"detail": "..."}`. Éviter de supposer qu'un `detail` est toujours une chaîne.
+Les erreurs FastAPI de validation sont typiquement `{"detail": [...]}` (422). Les erreurs de route utilisent `{"erreur": "...", "status_code": ...}` ; un client doit aussi tolérer `detail` et ne pas supposer que ce champ est toujours une chaîne.

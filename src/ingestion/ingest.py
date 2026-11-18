@@ -6,32 +6,32 @@ Usage depuis la racine du projet :
     python src/ingestion/ingest.py --rebuild
 
 Le modèle Sentence Transformers est utilisé pour les chunks ET doit être
-réutilisé par test_search.py pour encoder les requêtes.
+réutilisé par le récupérateur RAG pour encoder les requêtes.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# Permet aussi le lancement direct : python src/ingestion/ingest.py.
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+from src.categories import CATEGORY_LABELS, normalize_category
+
 CHUNKS_PATH = PROJECT_ROOT / "data" / "chunks" / "all_chunks.json"
 REGISTRY_PATH = PROJECT_ROOT / "data" / "documents_registry.json"
 CHROMA_PATH = PROJECT_ROOT / "data" / "chroma_db"
 COLLECTION_NAME = "documents"
 EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 BATCH_SIZE = 64
-CATEGORIES = {
-    "Règlements",
-    "Guides pratiques",
-    "Procédures",
-    "Organisation & plannings",
-    "Formulaires & documents ponctuels",
-}
+CATEGORIES = set(CATEGORY_LABELS)
 REQUIRED_CHUNK_FIELDS = {"id", "source", "chunk_index", "text", "char_count"}
 REQUIRED_REGISTRY_FIELDS = {"categorie", "date_ajout", "type_original"}
 
@@ -99,6 +99,7 @@ def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
             raise IngestionDataError(
                 f"L'entrée {source} ne contient pas : {', '.join(sorted(missing))}."
             )
+        entry["categorie"] = normalize_category(entry["categorie"])
         if entry["categorie"] not in CATEGORIES:
             raise IngestionDataError(
                 f"Catégorie inconnue pour {source} : {entry['categorie']!r}."
@@ -146,7 +147,7 @@ def build_metadata(chunk: dict[str, Any], registry: dict[str, dict[str, Any]]) -
     document = registry[chunk["source"]]
     metadata: dict[str, Any] = {
         "source": chunk["source"],
-        "categorie": document["categorie"],
+        "categorie": normalize_category(document["categorie"]),
         "date_ajout": document["date_ajout"],
         "type_original": document["type_original"],
         "chunk_index": chunk["chunk_index"],

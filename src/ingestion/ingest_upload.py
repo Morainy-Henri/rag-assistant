@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from src.categories import normalize_category
 from src.ingestion.ingest import (
     CATEGORIES,
     COLLECTION_NAME,
@@ -100,6 +101,7 @@ def ingest_uploaded_document(
     """
     if not filename or Path(filename).name != filename:
         raise UploadedDocumentIngestionError("Nom de source invalide.")
+    categorie = normalize_category(categorie)
     if categorie not in CATEGORIES:
         raise UploadedDocumentIngestionError(f"Catégorie invalide : {categorie!r}.")
     if len(text.strip()) < 50:

@@ -1,16 +1,19 @@
 """
-1_Upload.py — Upload & Classification en 4 étapes (partie B1, Jour 4 rattrapage + Jour 6).
+Upload, contrôle du domaine et validation humaine en quatre étapes.
 
 Étapes : dépôt → extraction → proposition de catégorie → confirmation.
 Routes API : POST /api/upload (extraction + classification), POST /api/confirm (indexation).
 
-Cas d'affichage selon la confiance (score entre 0 et 1) :
+Si le domaine est reconnu et la catégorie exploitable, selon la confiance :
   - > 80 %          : catégorie proposée, boutons Confirmer / Changer ;
   - 60 % à 80 %     : alternatives avec probabilités, choix dans la liste ;
   - < 60 %          : sélection manuelle obligatoire (aucune catégorie préchoisie).
+Hors domaine, incertitude ou évaluation indisponible : choix manuel obligatoire,
+mais la confirmation reste autorisée et rend le document indexable.
 """
 
 import sys
+from html import escape
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # -> interface/
@@ -20,7 +23,7 @@ import streamlit as st
 import api_client
 import nav
 import theme
-from config import CATEGORY_LABELS, EXEMPLE_TEXTE
+from config import CATEGORY_DESCRIPTIONS, CATEGORY_LABELS, EXEMPLE_TEXTE
 
 health, _erreur_api = nav.setup("upload", "Upload & Classification", "◼")
 
@@ -54,7 +57,7 @@ def pourcentage(valeur: float) -> int:
 def jauge_confiance(valeur: float) -> str:
     pct = pourcentage(valeur)
     couleur = theme.GREEN if pct > 80 else (theme.AMBER if pct >= 60 else theme.RED)
-    libelle = "Confiance élevée" if pct > 80 else ("Confiance moyenne" if pct >= 60 else "Confiance faible")
+    libelle = "Confiance catégorie élevée" if pct > 80 else ("Confiance catégorie moyenne" if pct >= 60 else "Confiance catégorie faible")
     return (
         f'<div style="display:flex;justify-content:space-between;font-size:.78rem;'
         f'color:{theme.MUTED};margin:.55rem 0 .25rem 0">'
@@ -70,11 +73,39 @@ def barres_alternatives(items: list[dict]) -> str:
         couleur = theme.category_color(item["categorie"])
         pct = pourcentage(item["probabilite"])
         lignes.append(
-            f'<div class="dc-alt-row"><span class="name">{item["categorie"]}</span>'
+            f'<div class="dc-alt-row"><span class="name">{escape(item["categorie"])}</span>'
             f'<span class="bar"><i style="width:{pct}%;background:{couleur}"></i></span>'
             f'<span class="pct">{pct} %</span></div>'
         )
     return "".join(lignes)
+
+
+def show_domain_assessment(result: dict) -> None:
+    domain = result.get("domaine") or {}
+    status = domain.get("statut", "indisponible")
+    percentage = domain.get("pourcentage_hors_domaine")
+    if not isinstance(percentage, (int, float)) or not 0 <= percentage <= 100:
+        status = "indisponible"
+    if status == "hors_domaine":
+        st.warning(
+            f"Hors du périmètre Administration universitaire — estimation hors domaine : {percentage:g} %."
+        )
+    elif status == "a_verifier":
+        st.warning(f"Domaine à vérifier — estimation hors domaine : {percentage:g} %.")
+    elif status == "dans_domaine":
+        st.caption(f"Adéquation estimée au domaine administratif universitaire : {100 - percentage:g} %.")
+    else:
+        st.warning("Évaluation du domaine indisponible : aucun pourcentage n'est annoncé.")
+    reason = domain.get("justification")
+    if reason:
+        theme.html(f'<p class="dc-search-meta">{escape(str(reason))}</p>')
+    if status != "indisponible":
+        st.caption("Estimation du modèle local, non calibrée et distincte de la confiance dans la catégorie.")
+    if status != "dans_domaine":
+        st.info(
+            "Cet avertissement ne bloque pas votre choix. Sélectionnez une catégorie puis validez : "
+            "le document pourra être utilisé dans la recherche et les questions après indexation réussie."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -82,8 +113,8 @@ def barres_alternatives(items: list[dict]) -> str:
 # ---------------------------------------------------------------------------
 theme.page_header(
     "Upload & Classification",
-    "Déposez un document : il est classé automatiquement, puis validé par vous.",
-    eyebrow="Étape 1",
+    "Administration universitaire : vérifiez la catégorie et le domaine, puis validez votre choix.",
+    eyebrow="Documents administratifs universitaires",
 )
 theme.stepper(ETAPES, st.session_state["up_step"])
 
@@ -149,13 +180,14 @@ elif st.session_state["up_step"] == 1:
     theme.html(
         '<div class="dc-card">'
         f'<div style="font-size:.8rem;color:{theme.MUTED};margin-bottom:.4rem">'
-        f'{theme.icon("file", 14, theme.MUTED)} Fichier : <b style="color:{theme.INK}">{res["filename"]}</b></div>'
+        f'{theme.icon("file", 14, theme.MUTED)} Fichier : <b style="color:{theme.INK}">{escape(res["filename"])}</b></div>'
         f'<h5>Texte extrait (aperçu)</h5>'
         f'<div style="white-space:pre-wrap;font-size:.8rem;color:{theme.MUTED};'
         f'background:{theme.BG_SOFT};border:1px solid {theme.BORDER};border-radius:10px;'
-        f'padding:.7rem .85rem;max-height:260px;overflow:auto">{res.get("text_preview", "")}</div>'
+        f'padding:.7rem .85rem;max-height:260px;overflow:auto">{escape(res.get("text_preview", ""))}</div>'
         "</div>"
     )
+    show_domain_assessment(res)
     c1, c2, _ = st.columns([1.2, 1, 2], gap="small")
     with c1:
         if theme.button("Continuer vers la proposition", primary=True, full=True):
@@ -173,34 +205,49 @@ elif st.session_state["up_step"] == 2:
     res = st.session_state["up_result"]
     proposee = res["categorie"]
     confiance = float(res["confiance"])
-    cas = api_client.confidence_band(confiance)
+    classification_available = bool(res.get("classification_disponible", True))
+    domain_status = (res.get("domaine") or {}).get("statut", "indisponible")
+    manual_required = (
+        not classification_available or proposee not in CATEGORY_LABELS
+        or domain_status != "dans_domaine" or confiance < 0.60
+    )
+    cas = "faible" if manual_required else api_client.confidence_band(confiance)
     alternatives = api_client.normalize_alternatives(res.get("alternatives"))
     file_id = res["file_id"]
     nom = st.session_state["up_nom"]
 
+    show_domain_assessment(res)
+    with st.expander("Distinguer les cinq catégories"):
+        for label in CATEGORY_LABELS:
+            st.markdown(f"**{label}**")
+            st.caption(CATEGORY_DESCRIPTIONS[label])
+
     couleur = theme.category_color(proposee)
+    score_html = jauge_confiance(confiance) if classification_available else "<p>Score de catégorie non évalué.</p>"
+    proposed_label = proposee if proposee in CATEGORY_LABELS else "Catégorie à choisir"
     justification = res.get("justification", "")
     res_col, opt_col = st.columns([1.15, 1], gap="medium")
     with res_col:
         theme.html(
             f'<div class="dc-card" style="border-top:3px solid {couleur}">'
             f'<div style="display:flex;align-items:center;gap:.45rem;font-size:.76rem;color:{theme.MUTED}">'
-            f'{theme.icon("file", 14, theme.MUTED)} {nom}</div>'
+            f'{theme.icon("file", 14, theme.MUTED)} {escape(nom)}</div>'
             f'<div style="font-size:1.35rem;font-weight:640;letter-spacing:-.02em;margin:.45rem 0 .1rem 0;color:{couleur}">'
-            f"{proposee}</div>"
+            f"{escape(proposed_label)}</div>"
             f'<p style="margin:0;font-size:.82rem;color:{theme.MUTED}">Catégorie proposée par le modèle</p>'
-            f"{jauge_confiance(confiance)}"
-            f'<p style="margin:.7rem 0 0 0;font-size:.78rem;color:{theme.MUTED}">{justification}</p>'
+            f"{score_html}"
+            f'<p style="margin:.7rem 0 0 0;font-size:.78rem;color:{theme.MUTED}">{escape(justification)}</p>'
             "</div>"
         )
-        if justification.startswith("[Fallback"):
-            theme.html(
-                '<div class="dc-note">Classification de secours : le modèle local n\'a pas répondu. '
-                "La proposition est indicative, vérifiez-la avant de confirmer.</div>"
-            )
 
     with opt_col:
-        if cas == "haute":
+        if manual_required:
+            st.write("**Choix manuel requis**")
+            st.write(
+                "Aucune catégorie n'est présélectionnée. Choisissez la fonction du document ; "
+                "votre validation permettra son indexation malgré l'avertissement éventuel."
+            )
+        elif cas == "haute":
             theme.html(
                 '<div class="dc-card"><h5>Confiance élevée</h5>'
                 '<p style="margin-bottom:0">La catégorie proposée est très probable. '
@@ -215,15 +262,6 @@ elif st.session_state["up_step"] == 2:
                 '<div class="dc-card"><h5>Plusieurs catégories possibles</h5>'
                 '<p style="margin-bottom:.5rem">Choisissez la catégorie la plus juste.</p>'
                 f"{barres_alternatives(liste)}</div>"
-            )
-        else:
-            hypothese = pourcentage(confiance)
-            theme.html(
-                '<div class="dc-card" style="border-color:#fecaca"><h5 style="color:#991b1b">'
-                "Confiance trop faible</h5>"
-                '<p style="margin-bottom:0">Le modèle ne peut pas trancher '
-                f"(hypothèse : {proposee}, {hypothese} %). Vous devez choisir la catégorie "
-                "vous-même.</p></div>"
             )
 
     st.write("")
@@ -269,7 +307,7 @@ elif st.session_state["up_step"] == 2:
             rejeter = theme.button("Rejeter", full=True)
         choix = choix_liste if confirmer else None
 
-    else:  # faible : sélection manuelle obligatoire
+    else:  # score faible, domaine à vérifier ou modèle indisponible
         c1, c2, c3 = st.columns([1.6, 1.3, 1], gap="small")
         with c1:
             choix_liste = st.selectbox(
@@ -280,7 +318,7 @@ elif st.session_state["up_step"] == 2:
         choisie = choix_liste != PLACEHOLDER
         with c2:
             confirmer = theme.button(
-                "Confirmer ma sélection", primary=True, full=True, disabled=not choisie,
+                "Valider et utiliser ce document", primary=True, full=True, disabled=not choisie,
                 help=None if choisie else "Choisissez une catégorie pour activer la confirmation.",
             )
         with c3:
@@ -304,7 +342,7 @@ elif st.session_state["up_step"] == 2:
             st.session_state["up_historique"].insert(0, {
                 "Fichier": nom,
                 "Catégorie": choix,
-                "Confiance": f"{pourcentage(confiance)} %",
+                "Confiance catégorie": f"{pourcentage(confiance)} %" if classification_available else "Non évaluée",
                 "Statut": "Indexé" if indexe else "Confirmé, non indexé",
             })
             st.rerun()
@@ -319,20 +357,35 @@ elif st.session_state["up_step"] == 3:
     theme.html(
         f'<div style="display:flex;gap:.4rem;align-items:center;margin-bottom:.5rem">'
         f'{theme.badge("Classification confirmée")}'
-        f'<span style="font-size:.8rem;color:{theme.MUTED}">{done.get("message", "")}</span></div>'
+        f'<span style="font-size:.8rem;color:{theme.MUTED}">{escape(done.get("message", ""))}</span></div>'
     )
     theme.html(
         '<div class="dc-card">'
-        f'<div style="font-size:.76rem;color:{theme.MUTED}">Fichier indexé sous</div>'
-        f'<div style="font-weight:600;margin:.2rem 0 .6rem 0">{done.get("source_file", "")}</div>'
-        f'<div class="dc-kv"><span>Catégorie <b>{done.get("categorie", "")}</b></span>'
+        f'<div style="font-size:.76rem;color:{theme.MUTED}">{"Fichier indexé sous" if indexe else "Fichier confirmé sous"}</div>'
+        f'<div style="font-weight:600;margin:.2rem 0 .6rem 0">{escape(done.get("source_file", ""))}</div>'
+        f'<div class="dc-kv"><span>Catégorie <b>{escape(done.get("categorie", ""))}</b></span>'
         f"<span>Chunks indexés <b>{nb_chunks}</b></span></div></div>"
     )
-    if not indexe:
+    if indexe:
+        st.success("Votre choix est pris en compte : le document est utilisable dans la recherche et les questions.")
+    else:
         theme.html(
             '<div class="dc-note">Le document est confirmé mais pas indexé : vérifiez que ChromaDB '
             "et le modèle d'embedding sont disponibles (voir logs/app.log).</div>"
         )
+        if theme.button("Réessayer l'indexation", primary=True):
+            try:
+                with st.spinner("Nouvelle tentative d'indexation…"):
+                    response = api_client.confirm(done["file_id"], done["categorie"])
+            except api_client.ApiError as exc:
+                theme.error_box(exc.message)
+            else:
+                st.session_state["up_done"] = response
+                if st.session_state["up_historique"]:
+                    st.session_state["up_historique"][0]["Statut"] = (
+                        "Indexé" if response.get("indexe") else "Confirmé, non indexé"
+                    )
+                st.rerun()
     st.write("")
     c1, c2, _ = st.columns([1, 1.2, 2], gap="small")
     with c1:

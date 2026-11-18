@@ -1,96 +1,50 @@
-﻿├── .git/
-├── .gitignore
-├── data/
-│   ├── chunks/
-│   │   └── all_chunks.json
-│   ├── processed/
-│   │   ├── .gitkeep
-│   │   ├── _backup_avant_nettoyage/
-│   │   │   ├── 01_reglement_interieur.txt
-│   │   │   ├── 02_guide_bourses.txt
-│   │   │   ├── 03_reglement_examens.txt
-│   │   │   ├── 04_guide_etudiant.txt
-│   │   │   ├── 05_procedure_inscription.txt
-│   │   │   ├── 06_reglement_bibliotheque.txt
-│   │   │   ├── 07_procedure_disciplinaire.txt
-│   │   │   ├── 08_guide_stages.txt
-│   │   │   ├── 09_calendrier_universitaire.txt
-│   │   │   ├── 10_organisation_pedagogique.txt
-│   │   │   ├── 11_reglement_residence.txt
-│   │   │   ├── 12_guide_mobilite.txt
-│   │   │   ├── 17_circulaire_examens.txt
-│   │   │   ├── 18_convention_stage.txt
-│   │   │   ├── 19_formulaire_bourse.txt
-│   │   │   └── 20_compte_rendu_conseil.txt
-│   │   ├── _clean_report.json
-│   │   ├── 01_reglement_interieur.txt
-│   │   ├── 02_guide_bourses.txt
-│   │   ├── 03_reglement_examens.txt
-│   │   ├── 04_guide_etudiant.txt
-│   │   ├── 05_procedure_inscription.txt
-│   │   ├── 06_reglement_bibliotheque.txt
-│   │   ├── 07_procedure_disciplinaire.txt
-│   │   ├── 08_guide_stages.txt
-│   │   ├── 09_calendrier_universitaire.txt
-│   │   ├── 10_organisation_pedagogique.txt
-│   │   ├── 11_reglement_residence.txt
-│   │   ├── 12_guide_mobilite.txt
-│   │   ├── 17_circulaire_examens.txt
-│   │   ├── 18_convention_stage.txt
-│   │   ├── 19_formulaire_bourse.txt
-│   │   └── 20_compte_rendu_conseil.txt
-│   └── raw/
-│       ├── .gitkeep
-│       ├── 01_reglement_interieur.pdf
-│       ├── 02_guide_bourses.pdf
-│       ├── 03_reglement_examens.pdf
-│       ├── 04_guide_etudiant.pdf
-│       ├── 05_procedure_inscription.pdf
-│       ├── 06_reglement_bibliotheque.pdf
-│       ├── 07_procedure_disciplinaire.pdf
-│       ├── 08_guide_stages.pdf
-│       ├── 09_calendrier_universitaire.pdf
-│       ├── 10_organisation_pedagogique.pdf
-│       ├── 11_reglement_residence.pdf
-│       ├── 12_guide_mobilite.pdf
-│       ├── 13_faq_inscriptions.html
-│       ├── 14_avis_rentree_2026.html
-│       ├── 15_annuaire_services.html
-│       ├── 16_avis_campagne_bourses.html
-│       ├── 17_circulaire_examens.docx
-│       ├── 18_convention_stage.docx
-│       ├── 19_formulaire_bourse.docx
-│       ├── 20_compte_rendu_conseil.docx
-│       └── clean.py
-├── docs/
-│   └── .gitkeep
-├── interface/
-│   ├── .gitkeep
-│   └── app.py
-├── jour3.md
+rag-assistant/
 ├── README.md
+├── GUIDE_INSTALLATION_B1.md
 ├── requirements.txt
+├── start.bat
+├── lancer_ui.bat
+├── data/
+│   ├── raw/                         # Corpus source conservé
+│   ├── processed/                   # Textes préparés
+│   ├── chunks/all_chunks.json
+│   ├── documents_registry.json
+│   ├── uploads/                     # Local, ignoré par Git
+│   └── chroma_db/                   # Index local, ignoré par Git
+├── docs/
+│   ├── essais_interface.md          # Parcours après chaque pull
+│   ├── api_contract.md
+│   ├── jour6_a2.md
+│   └── rapport.md
+├── interface/
+│   ├── app.py
+│   ├── api_client.py
+│   ├── config.py
+│   ├── nav.py
+│   ├── theme.py
+│   ├── requirements.txt
+│   ├── assets/style.css
+│   ├── .streamlit/config.toml
+│   └── pages/
+│       ├── 1_Upload.py
+│       ├── 2_Questions.py
+│       ├── 3_Dashboard.py
+│       └── 4_Recherche_semantique.py
 ├── src/
-│   ├── __init__.py
+│   ├── categories.py                # Référentiel unique + anciens alias
 │   ├── api/
-│   │   ├── __init__.py
 │   │   ├── main.py
-│   │   ├── routes/
-│   │   │   ├── __init__.py
-│   │   │   ├── documents.py
-│   │   │   └── upload.py
-│   │   └── stockage.py
+│   │   ├── stockage.py
+│   │   └── routes/
 │   ├── ingestion/
-│   │   ├── __init__.py
+│   │   ├── ingest.py
+│   │   ├── ingest_upload.py
 │   │   ├── chunk.py
 │   │   ├── clean.py
 │   │   ├── decoupage.py
 │   │   └── extract.py
 │   └── rag/
-│       ├── .gitkeep
-│       └── classifier.py
-├── test_streamlit.py
-├── tests/
-│   └── .gitkeep
-├── tree.ps1
-└── venv/
+│       ├── classifier.py
+│       ├── retriever.py
+│       └── rag_pipeline.py
+└── tree.ps1

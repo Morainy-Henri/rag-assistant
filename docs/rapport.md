@@ -28,7 +28,7 @@
 
 ## 7. Évaluation
 
-Les valeurs ci-dessous sont **à mesurer**; aucune mesure n'est préremplie. Le détail des lignes à renseigner est dans [`tests/evaluation_jour7_template.md`](../tests/evaluation_jour7_template.md). Les sorties brutes du script de stress sont enregistrées localement dans `tests/results/` (dossier ignoré par Git).
+Les valeurs ci-dessous sont **à mesurer** ; aucune mesure n'est préremplie. Les scripts et gabarits de test historiques ont été retirés. Effectuer les [essais via l'interface après un pull](essais_interface.md), puis consigner ici les observations réelles et le nombre de documents/questions effectivement évalués. Les scores estimés du classifieur ne sont pas une précision mesurée.
 
 ### 7.1 Classification — 20 documents
 

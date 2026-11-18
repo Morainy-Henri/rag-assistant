@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import date
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,16 +18,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from src.api.routes.search import router as search_router
-
-# --- INTÉGRATION JOUR 5 A1.2 : VRAI CLASSIFIEUR ---
-USE_REAL_CLASSIFIER = False
-try:
-    from src.rag.classifier import classify_with_alternatives
-    USE_REAL_CLASSIFIER = True
-    print("✅ Vrai classifieur chargé (src.rag.classifier)")
-except Exception as e:
-    print(f"⚠️ Classifieur réel indisponible ({e}) -> fallback mock")
-    USE_REAL_CLASSIFIER = False
+from src.categories import CATEGORY_LABELS, normalize_category
+from src.rag.classifier import (
+    classification_unavailable,
+    classify_with_alternatives,
+)
 
 # --- JOUR 5 A2 : INGESTION + RAG RÉEL ---
 try:
@@ -58,13 +53,7 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 LLM_MODEL = "llama3.2"
 EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
-CATEGORIES = [
-    "Règlements",
-    "Guides pratiques",
-    "Procédures",
-    "Organisation & plannings",
-    "Formulaires & documents ponctuels",
-]
+CATEGORIES = CATEGORY_LABELS
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".docx"}
 
 # --- JOUR 6 A1 : LOGS ---
@@ -86,7 +75,7 @@ UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app = FastAPI(
     title="DocuClassif AI — API",
     description="API de classification et de recherche dans les documents institutionnels",
-    version="1.0.0",
+    version="1.2.0",
 )
 app.add_middleware(
     CORSMiddleware,
@@ -120,12 +109,21 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 # ---------------------------------------------------------------------------
 # Modèles de requête/réponse
 # ---------------------------------------------------------------------------
+class DomainAssessment(BaseModel):
+    statut: Literal["dans_domaine", "a_verifier", "hors_domaine", "indisponible"]
+    pourcentage_hors_domaine: float | None = Field(default=None, ge=0, le=100)
+    justification: str
+    methode: Literal["modele_local", "indisponible"]
+
+
 class ClassificationResult(BaseModel):
     categorie: str
-    confiance: float
+    confiance: float = Field(ge=0, le=1)
     justification: str
     alternatives: list[dict[str, Any]] = Field(default_factory=list)
     needs_confirmation: bool
+    classification_disponible: bool
+    domaine: DomainAssessment
     file_id: str
     filename: str
     text_preview: str
@@ -181,6 +179,11 @@ def load_registry() -> dict[str, dict[str, Any]]:
         raise HTTPException(status_code=500, detail="Le registre JSON est invalide.") from exc
     if not isinstance(registry, dict):
         raise HTTPException(status_code=500, detail="Le registre doit être un objet JSON.")
+    # Compatibilité des registres existants, sans écriture ni migration destructive.
+    for info in registry.values():
+        if not isinstance(info, dict):
+            raise HTTPException(status_code=500, detail="Une entrée du registre est invalide.")
+        info["categorie"] = normalize_category(info.get("categorie", "Non classifié"))
     return registry
 
 
@@ -237,49 +240,19 @@ def extract_uploaded_text(filename: str, content: bytes) -> tuple[str, int]:
     raise HTTPException(status_code=400, detail="Format non supporté.")
 
 
-def classify_text_mock(text: str) -> dict[str, Any]:
-    title_rules = [
-        ("Règlements", ("règlement", "reglement", "code général", "code general", "statut")),
-        ("Formulaires & documents ponctuels", ("formulaire", "attestation", "convention")),
-        ("Procédures", ("procédure", "procedure", "démarche", "demarche")),
-        ("Organisation & plannings", ("calendrier", "planning", "emploi du temps", "organigramme")),
-        ("Guides pratiques", ("guide", "foire aux questions", "faq")),
-    ]
-    for line in (line.strip().casefold() for line in text.splitlines()[:15]):
-        if not line or len(line) > 140:
-            continue
-        for category, keywords in title_rules:
-            if any(keyword in line for keyword in keywords):
-                return {"categorie": category, "confiance": 0.93, "justification": "Catégorie via titre (mock).", "alternatives": [], "needs_confirmation": False}
-    sample = text[:5000].casefold()
-    rules = [
-        ("Formulaires & documents ponctuels", ("formulaire", "attestation", "convention de stage", "nom :", "signature :"), 0.91, "Ressemble à un formulaire."),
-        ("Organisation & plannings", ("calendrier", "planning", "emploi du temps", "organigramme", "dates officielles"), 0.87, "Contient dates/organisation."),
-        ("Règlements", ("article", "décret", "règlement", "interdit", "sanction", "obligation"), 0.86, "Contient règles normatives."),
-        ("Procédures", ("étape 1", "procédure", "démarche", "pièces à fournir", "à déposer"), 0.82, "Semble décrire une démarche."),
-        ("Guides pratiques", ("guide", "conseils", "comment", "foire aux questions", "faq"), 0.76, "Semble être un guide."),
-    ]
-    for category, keywords, confidence, justification in rules:
-        if any(keyword in sample for keyword in keywords):
-            alternatives = []
-            if confidence < 0.8:
-                alternatives = [{"categorie": "Procédures", "probabilite": 0.15}, {"categorie": "Règlements", "probabilite": 0.10}]
-            return {"categorie": category, "confiance": confidence, "justification": justification, "alternatives": alternatives, "needs_confirmation": confidence < 0.8}
-    return {"categorie": "Guides pratiques", "confiance": 0.45, "justification": "Incertain (mock).", "alternatives": [{"categorie": "Procédures", "probabilite": 0.25}], "needs_confirmation": True}
-
-
 def classify_text_real(text: str) -> dict[str, Any]:
-    if not USE_REAL_CLASSIFIER:
-        return classify_text_mock(text)
     try:
-        result = classify_with_alternatives(text, model_name="llama3.2")
-        primary = result["primary"]
-        return {"categorie": primary["categorie"], "confiance": primary["confiance"], "justification": primary["justification"], "alternatives": result.get("alternatives", []), "needs_confirmation": result.get("needs_confirmation", False)}
-    except Exception as e:
-        print(f"⚠️ Erreur LLM: {e} -> fallback mock")
-        mock_result = classify_text_mock(text)
-        mock_result["justification"] = f"[Fallback {e}] {mock_result['justification']}"
-        return mock_result
+        result = classify_with_alternatives(text, model_name=LLM_MODEL)
+        return {
+            **result["primary"],
+            "alternatives": result["alternatives"],
+            "needs_confirmation": True,
+            "classification_disponible": result["classification_disponible"],
+            "domaine": result["domaine"],
+        }
+    except Exception as exc:
+        logger.warning("Classification locale indisponible : %s", exc)
+        return classification_unavailable()
 
 
 # ---------------------------------------------------------------------------
@@ -320,12 +293,25 @@ async def upload_document(file: UploadFile = File(...)) -> ClassificationResult:
     logger.info(f"Upload {safe_name} -> {stored_name} ({len(text)} chars)")
     result = classify_text_real(text)
     logger.info(f"Classification {safe_name}: {result['categorie']} ({result['confiance']:.2f})")
-    return ClassificationResult(**result, file_id=file_id, filename=safe_name, text_preview=text[:300] + ("..." if len(text) > 300 else ""))
+    response = ClassificationResult(
+        **result, file_id=file_id, filename=safe_name,
+        text_preview=text[:300] + ("..." if len(text) > 300 else ""),
+    )
+    # Conserver l'avertissement initial même après un redémarrage de l'API.
+    # Le nom avec un point ne correspond pas au glob <file_id>_* des uploads.
+    analysis_path = UPLOAD_DIR / f"{file_id}.analysis.json"
+    temporary_path = analysis_path.with_suffix(".json.tmp")
+    temporary_path.write_text(json.dumps(response.model_dump(include={
+        "categorie", "confiance", "classification_disponible", "domaine",
+    }), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary_path.replace(analysis_path)
+    return response
 
 
 @app.post("/api/confirm", tags=["Documents"])
 def confirm_classification(request: ConfirmRequest) -> dict[str, Any]:
-    if request.categorie not in CATEGORIES:
+    category = normalize_category(request.categorie)
+    if category not in CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Catégorie invalide. Choix : {CATEGORIES}")
     if not re.fullmatch(r"[0-9a-fA-F]{8}", request.file_id):
         raise HTTPException(status_code=400, detail="file_id invalide.")
@@ -346,26 +332,52 @@ def confirm_classification(request: ConfirmRequest) -> dict[str, Any]:
     if ingest_uploaded_document is not None:
         try:
             text, _ = extract_uploaded_text(original_name, stored_path.read_bytes())
-            nb_chunks = ingest_uploaded_document(stored_path.name, text, request.categorie)
-            logger.info(f"Confirm {original_name} -> {request.categorie} : {nb_chunks} chunks indexés")
+            nb_chunks = ingest_uploaded_document(stored_path.name, text, category)
+            logger.info(f"Confirm {original_name} -> {category} : {nb_chunks} chunks indexés")
         except Exception as e:
             logger.error(f"Erreur ingestion {original_name}: {e}", exc_info=True)
             nb_chunks = 0
     
     registry = load_registry()
     registry_key = stored_path.name
-    registry_entry: dict[str, Any] = {"categorie": request.categorie, "date_ajout": date.today().isoformat(), "type_original": stored_path.suffix.lstrip(".").upper(), "chunks_count": nb_chunks, "status": "indexé" if nb_chunks > 0 else "confirmé, indexation à effectuer"}
+    registry_entry: dict[str, Any] = {
+        "categorie": category,
+        "date_ajout": date.today().isoformat(),
+        "type_original": stored_path.suffix.lstrip(".").upper(),
+        "chunks_count": nb_chunks,
+        "status": "indexé" if nb_chunks > 0 else "confirmé, indexation à effectuer",
+        "validation_manuelle": True,
+    }
+    try:
+        analysis = json.loads((UPLOAD_DIR / f"{request.file_id}.analysis.json").read_text(encoding="utf-8"))
+        if isinstance(analysis, dict):
+            registry_entry["classification_initiale"] = analysis
+    except (OSError, ValueError):
+        # Un ancien upload sans analyse reste confirmable : aucun veto de domaine.
+        pass
     if page_count > 0:
         registry_entry["pages"] = page_count
     registry[registry_key] = registry_entry
     save_registry(registry)
-    return {"status": "success", "message": f"Document '{original_name}' confirmé et indexé dans ChromaDB ({nb_chunks} chunks).", "file_id": request.file_id, "categorie": request.categorie, "source_file": stored_path.name, "indexe": nb_chunks > 0, "nb_chunks": nb_chunks}
+    message = (
+        f"Document '{original_name}' confirmé et indexé ({nb_chunks} passages). "
+        "Il peut être utilisé dans la recherche et les questions."
+        if nb_chunks > 0 else
+        f"Document '{original_name}' confirmé, mais pas encore indexé. "
+        "Il ne sera utilisable qu'après une indexation réussie."
+    )
+    return {
+        "status": "success", "message": message, "file_id": request.file_id,
+        "categorie": category, "source_file": stored_path.name,
+        "indexe": nb_chunks > 0, "nb_chunks": nb_chunks, "validation_manuelle": True,
+    }
 
 
 @app.post("/api/query", response_model=QueryResponse, tags=["Recherche"])
 def query_documents(request: QueryRequest) -> QueryResponse:
     """Recherche réelle : une panne du moteur ne simule pas une réponse documentaire."""
-    if request.category and request.category not in CATEGORIES:
+    category = normalize_category(request.category) if request.category else None
+    if category and category not in CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Catégorie invalide. Choix : {CATEGORIES}")
 
     unavailable_message = (
@@ -381,7 +393,7 @@ def query_documents(request: QueryRequest) -> QueryResponse:
         result = rag.query(
             question=request.question,
             n_results=request.n_results,
-            category=request.category,
+            category=category,
             source_file=request.source_file,
         )
         logger.info(
@@ -396,6 +408,7 @@ def query_documents(request: QueryRequest) -> QueryResponse:
 
 @app.get("/api/documents", response_model=list[DocumentInfo], tags=["Documents"])
 def list_documents(category: str | None = Query(default=None)) -> list[DocumentInfo]:
+    category = normalize_category(category) if category else None
     if category and category not in CATEGORIES:
         raise HTTPException(status_code=400, detail=f"Catégorie invalide. Choix : {CATEGORIES}")
     registry = load_registry()
@@ -424,4 +437,4 @@ def legacy_health() -> dict[str, str]:
 
 @app.get("/", include_in_schema=False)
 def root() -> dict[str, str]:
-    return {"application": "DocuClassif AI", "version": "1.0.0", "documentation": "/docs"}
+    return {"application": "DocuClassif AI", "version": "1.2.0", "documentation": "/docs"}

@@ -11,6 +11,7 @@ from functools import lru_cache
 from threading import Lock
 from typing import Any
 
+from src.categories import category_storage_values, normalize_category
 from src.ingestion.ingest import CHROMA_PATH, COLLECTION_NAME, EMBEDDING_MODEL
 
 
@@ -85,7 +86,7 @@ class DocumentRetriever:
             if source not in documents:
                 documents[source] = {
                     "filename": source,
-                    "categorie": str(metadata.get("categorie") or "Non classifié"),
+                    "categorie": normalize_category(metadata.get("categorie") or "Non classifié"),
                     "chunks_count": 0,
                 }
             documents[source]["chunks_count"] += 1
@@ -110,7 +111,8 @@ class DocumentRetriever:
 
         clauses = []
         if category:
-            clauses.append({"categorie": category})
+            values = category_storage_values(category)
+            clauses.append({"categorie": {"$in": values}} if len(values) > 1 else {"categorie": values[0]})
         if source_file:
             clauses.append({"source": source_file})
         where = {"$and": clauses} if len(clauses) > 1 else clauses[0] if clauses else None
@@ -148,7 +150,7 @@ class DocumentRetriever:
             chunks.append({
                 "text": text,
                 "source": source,
-                "categorie": str(metadata.get("categorie") or "Non classifié"),
+                "categorie": normalize_category(metadata.get("categorie") or "Non classifié"),
                 "distance": distance,
                 "similarite": round(similarity, 4) if similarity is not None else None,
                 "chunk_index": int(metadata.get("chunk_index", 0)),
