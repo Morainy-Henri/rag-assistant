@@ -18,6 +18,7 @@ from config import APP_NAME, APP_VERSION
 NAV = [
     ("accueil", "Accueil", "home", "app.py"),
     ("upload", "Upload", "upload_file", "pages/1_Upload.py"),
+    ("search", "Recherche sémantique", "search", "pages/4_Recherche_semantique.py"),
     ("questions", "Questions", "forum", "pages/2_Questions.py"),
     ("dashboard", "Tableau de bord", "monitoring", "pages/3_Dashboard.py"),
 ]

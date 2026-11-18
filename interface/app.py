@@ -56,10 +56,10 @@ theme.card_grid(
             "teal",
         ),
         (
-            "Souveraineté des données",
-            "Tout s'exécute en local : modèle via Ollama, base ChromaDB. Aucune donnée "
-            "ne quitte la machine, aucune connexion internet requise.",
-            "shield",
+            "Recherche sémantique",
+            "Retrouvez directement les passages proches de votre besoin dans les "
+            "documents indexés, sans attendre la rédaction d'une réponse par Ollama.",
+            "search",
             "green",
         ),
         (

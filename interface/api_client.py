@@ -25,6 +25,7 @@ TIMEOUT_LECTURE = 15
 TIMEOUT_UPLOAD = 240
 TIMEOUT_CONFIRM = 120
 TIMEOUT_QUERY = 300
+TIMEOUT_SEARCH = 180
 
 MESSAGE_API_DOWN = (
     "L'API ne répond pas. Lancez le backend (start.bat, ou "
@@ -118,6 +119,26 @@ def documents(category: str | None = None) -> list[dict[str, Any]]:
     """GET /api/documents — liste des documents confirmés (filename, categorie, chunks_count…)."""
     params = {"category": category} if category else None
     return _request("GET", "/api/documents", TIMEOUT_LECTURE, params=params)
+
+
+def search_documents() -> list[dict[str, Any]]:
+    """GET /api/search/documents — sources réellement présentes dans ChromaDB."""
+    return _request("GET", "/api/search/documents", TIMEOUT_LECTURE)
+
+
+def semantic_search(
+    query: str,
+    n_results: int = 5,
+    category: str | None = None,
+    source_file: str | None = None,
+) -> dict[str, Any]:
+    """POST /api/search — passages classés par proximité, sans appel à Ollama."""
+    body: dict[str, Any] = {"query": query, "n_results": n_results}
+    if category:
+        body["category"] = category
+    if source_file:
+        body["source_file"] = source_file
+    return _request("POST", "/api/search", TIMEOUT_SEARCH, json=body)
 
 
 def upload(filename: str, content: bytes) -> dict[str, Any]:

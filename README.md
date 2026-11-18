@@ -99,4 +99,28 @@ En cas de panne de ChromaDB, du modèle d'embedding ou d'Ollama, `/api/query` re
 
 Ces comportements de génération doivent être validés avec le modèle local sur la machine de l'utilisateur. Une erreur 503 appelle une vérification des services et de `logs/app.log`, pas une modification du prompt.
 
-Les étapes interface/sidebar, catégories, contrôle du domaine des uploads, gestion des fichiers/doublons et nettoyage des anciens tests restent séparées et attendent validation.
+## Recherche sémantique — interface et backend
+
+Le menu **Recherche sémantique** de la sidebar permet d'explorer directement les passages indexés, sans génération de réponse par Ollama. Le RAG et cette recherche partagent le même moteur de récupération et le même modèle d'embedding en mémoire.
+
+- Saisie en langage naturel, filtres combinables par catégorie et fichier, et choix de 1 à 20 passages.
+- Filtres alimentés par **ChromaDB**, pas par le registre : un upload non indexé n'y apparaît pas.
+- Résultats regroupés par document, avec le meilleur passage visible, sa section et les passages complémentaires repliés.
+- Similarité cosinus de −1 à 1 lorsque l'index utilise cette métrique ; **ce n'est pas un pourcentage de fiabilité**. Pour un autre type d'index, seule la distance brute est affichée.
+- **Actualiser l'index** relit les sources disponibles et efface les anciens résultats. Aucun cache de résultats ne masque les nouveaux documents indexés.
+- Sidebar refermable et rouvrable, y compris sur petit écran ; sa largeur n'est plus forcée contre celle calculée par Streamlit.
+
+### Essayer depuis l'interface
+
+1. Récupérer les changements et redémarrer l'API et Streamlit. Pas de nouvelle dépendance ni de réindexation si l'index et le modèle d'embedding fonctionnaient déjà.
+2. Cliquer sur **Recherche sémantique**, saisir par exemple « une aide financière pour poursuivre mes études », puis **Rechercher** (ou Entrée).
+3. Vérifier les sources et sections, puis limiter la recherche à `02_guide_bourses.txt` et à sa catégorie. Des filtres incompatibles doivent donner un résultat vide, pas une panne.
+4. Après confirmation et indexation réussie d'un nouveau document dans **Upload**, revenir sur cette page et cliquer sur **Actualiser l'index** : il doit apparaître dans le filtre. Relancer la recherche pour l'inclure dans les résultats.
+5. Arrêter Ollama et refaire une recherche sur les documents déjà indexés : cette page doit continuer à fonctionner. Seuls ChromaDB et le modèle d'embedding sont nécessaires.
+6. Fermer puis rouvrir la sidebar et vérifier l'accès au menu sur une fenêtre étroite.
+
+Si l'index initial n'existe pas encore, le créer une seule fois avec `python src/ingestion/ingest.py`. **Ne pas utiliser `--rebuild` sur un index contenant des uploads à conserver.** Le modèle d'embedding doit déjà être disponible en cache pour fonctionner hors connexion. Une indisponibilité technique est signalée explicitement ; aucun résultat simulé n'est servi.
+
+Contrat backend : [`POST /api/search` et `GET /api/search/documents`](docs/api_contract.md#recherche-sémantique-sans-ollama). Contrôle technique optionnel : `python tests/api_smoke.py --check-search --timeout 180` (index et embeddings requis, pas Ollama).
+
+Le reste de la refonte UI, les catégories, le contrôle du domaine des uploads, la gestion globale des fichiers/doublons et le nettoyage des anciens tests restent des chantiers séparés, en attente de validation.

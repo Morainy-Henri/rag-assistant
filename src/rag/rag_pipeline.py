@@ -1,14 +1,9 @@
-import chromadb
-from langchain_ollama import ChatOllama
-from sentence_transformers import SentenceTransformer
 import time
-from pathlib import Path
 
-# Configuration — indépendante du répertoire depuis lequel l'API est lancée.
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-CHROMA_DIR = str(PROJECT_ROOT / "data" / "chroma_db")
-COLLECTION_NAME = "documents"
-EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+from langchain_ollama import ChatOllama
+
+from src.rag.retriever import get_retriever
+
 LLM_MODEL = "llama3.2"
 
 # Les consignes sont envoyées comme message système, séparément des documents.
@@ -74,14 +69,12 @@ class RAGPipeline:
         """Initialise le pipeline (modèles + base de données)."""
         print("🔄 Initialisation du pipeline RAG...")
         
-        # 1. Connexion à ChromaDB
-        self.chroma_client = chromadb.PersistentClient(path=CHROMA_DIR)
-        self.collection = self.chroma_client.get_collection(COLLECTION_NAME)
+        # Recherche partagée avec la page sémantique, sans double chargement du modèle.
+        self.retriever = get_retriever()
+        self.collection = self.retriever.get_collection()
+        self.embedder = self.retriever.get_embedder()
         print(f"  ✅ ChromaDB connecté ({self.collection.count()} chunks)")
-        
-        # 2. Modèle d'embedding
-        self.embedder = SentenceTransformer(EMBEDDING_MODEL)
-        print(f"  ✅ Embedding model chargé")
+        print("  ✅ Modèle d'embedding partagé chargé")
         
         # 3. LLM local
         self.llm = ChatOllama(
@@ -106,54 +99,12 @@ class RAGPipeline:
         Returns:
             list of dict: Les chunks trouvés avec métadonnées
         """
-        # Construire le filtre ChromaDB
-        where_filter = None
-        if category and source_file:
-            where_filter = {
-                "$and": [
-                    {"categorie": category},
-                    {"source": source_file}
-                ]
-            }
-        elif category:
-            where_filter = {"categorie": category}
-        elif source_file:
-            where_filter = {"source": source_file}
-        
-        # Calculer l'embedding de la question
-        query_embedding = self.embedder.encode(
-            question,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-        ).tolist()
-        
-        # Requête ChromaDB
-        try:
-            results = self.collection.query(
-                query_embeddings=[query_embedding],
-                n_results=n_results,
-                where=where_filter,
-                include=["documents", "metadatas", "distances"]
-            )
-        except Exception as e:
-            raise RuntimeError(f"Erreur de recherche ChromaDB : {e}") from e
-        
-        # Formater les résultats
-        chunks = []
-        if results and results["documents"]:
-            for i, doc in enumerate(results["documents"][0]):
-                if not doc or not doc.strip():
-                    continue
-                chunks.append({
-                    "text": doc,
-                    "source": results["metadatas"][0][i].get("source", "inconnu"),
-                    "categorie": results["metadatas"][0][i].get("categorie", "inconnu"),
-                    "distance": results["distances"][0][i] if results["distances"] else None,
-                    "chunk_index": results["metadatas"][0][i].get("chunk_index", 0),
-                    "section": results["metadatas"][0][i].get("section", ""),
-                })
-        
-        return chunks
+        return self.retriever.search(
+            question=question,
+            n_results=n_results,
+            category=category,
+            source_file=source_file,
+        )
     
     def generate_response(self, question, chunks):
         """

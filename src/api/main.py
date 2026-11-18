@@ -17,6 +17,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from src.api.routes.search import router as search_router
+
 # --- INTÉGRATION JOUR 5 A1.2 : VRAI CLASSIFIEUR ---
 USE_REAL_CLASSIFIER = False
 try:
@@ -93,6 +95,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(search_router)
 
 # --- JOUR 6 A1 : GESTION D'ERREURS GLOBALE ---
 @app.exception_handler(Exception)

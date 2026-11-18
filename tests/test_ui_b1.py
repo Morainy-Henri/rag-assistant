@@ -78,7 +78,8 @@ APP = str(INTERFACE / "app.py")
 PAGE_UPLOAD = str(INTERFACE / "pages" / "1_Upload.py")
 PAGE_QUESTIONS = str(INTERFACE / "pages" / "2_Questions.py")
 PAGE_DASHBOARD = str(INTERFACE / "pages" / "3_Dashboard.py")
-PAGES_ATTENDUES = ["1_Upload.py", "2_Questions.py", "3_Dashboard.py"]
+PAGE_SEARCH = str(INTERFACE / "pages" / "4_Recherche_semantique.py")
+PAGES_ATTENDUES = ["1_Upload.py", "2_Questions.py", "3_Dashboard.py", "4_Recherche_semantique.py"]
 
 TIMEOUT = 60
 results: list[tuple[bool, str, str]] = []
@@ -97,6 +98,10 @@ class FakeApi:
         self.query_resp: dict = {}
         self.documents_list: list[dict] = []
         self.categories_resp: dict = {}
+        self.search_documents_list: list[dict] = []
+        self.search_resp: dict = {}
+        self.search_error: str | None = None
+        self.search_documents_error: str | None = None
 
     def _check(self, nom: str) -> None:
         self.calls.append((nom,))
@@ -115,6 +120,19 @@ class FakeApi:
     def documents(self, category=None):
         self._check("documents")
         return list(self.documents_list)
+
+    def search_documents(self):
+        self._check("search_documents")
+        if self.search_documents_error:
+            raise api_client.ApiError(self.search_documents_error, 503)
+        return list(self.search_documents_list)
+
+    def semantic_search(self, query, n_results=5, category=None, source_file=None):
+        self._check("semantic_search")
+        self.calls.append(("search_args", query, n_results, category, source_file))
+        if self.search_error:
+            raise api_client.ApiError(self.search_error, 503)
+        return dict(self.search_resp)
 
     def upload(self, filename, content):
         self._check("upload")
@@ -142,7 +160,8 @@ FAKE = FakeApi()
 
 def install_fake() -> FakeApi:
     """Branche le faux client sur api_client (les pages l'appellent par attribut)."""
-    for nom in ("health", "categories", "documents", "upload", "confirm", "query"):
+    for nom in ("health", "categories", "documents", "upload", "confirm", "query",
+                "search_documents", "semantic_search"):
         setattr(api_client, nom, getattr(FAKE, nom))
     nav.api_state.clear()
     return FAKE
@@ -159,6 +178,7 @@ def scenario(**kwargs) -> FakeApi:
         {"filename": "19_formulaire_bourse.txt", "categorie": "Formulaires & documents ponctuels",
          "date_ajout": "2026-10-29", "type_original": "DOCX", "chunks_count": 0},
     ]
+    FAKE.search_documents_list = [d for d in FAKE.documents_list if d["chunks_count"] > 0]
     FAKE.categories_resp = {
         "Règlements": {"nb_documents": 1, "documents": ["01_reglement_interieur.txt"]},
         "Guides pratiques": {"nb_documents": 1, "documents": ["02_guide_bourses.txt"]},
@@ -249,7 +269,7 @@ def no_exception(at: AppTest, name: str) -> bool:
 # --- 5. Structure et contrats ---------------------------------------------
 def test_structure() -> None:
     pages_dir = INTERFACE / "pages"
-    check("Structure : les 3 pages du plan existent",
+    check("Structure : les 4 pages existent",
           all((pages_dir / nom).exists() for nom in PAGES_ATTENDUES),
           str(sorted(p.name for p in pages_dir.glob("*.py"))))
     restes = [p.name for p in pages_dir.glob("*.py") if p.name not in PAGES_ATTENDUES]
@@ -316,8 +336,8 @@ def test_accueil() -> None:
           all(c in txt for c in ["reglements", "guides pratiques", "procedures",
                                  "organisation", "formulaires"]))
     labels = [b.label for b in at.button]
-    check("Sidebar : 4 entrees de navigation",
-          all(l in labels for l in ["Accueil", "Upload", "Questions", "Tableau de bord"]), str(labels))
+    check("Sidebar : 5 entrees dont la recherche semantique",
+          all(l in labels for l in ["Accueil", "Upload", "Recherche sémantique", "Questions", "Tableau de bord"]), str(labels))
 
     scenario(down=True)
     at = run(APP)
@@ -536,6 +556,114 @@ def test_questions_erreurs() -> None:
     check("Questions : la page reste utilisable (composer present)", len(at.chat_input) == 1)
 
 
+# --- Recherche semantique --------------------------------------------------
+def search_response(hits=None) -> dict:
+    if hits is None:
+        hits = [
+            {"fichier": "02_guide_bourses.txt", "categorie": "Guides pratiques",
+             "extrait": "Le dossier comprend un releve de notes et une attestation.",
+             "section": "Pieces a fournir", "chunk_index": 7, "similarite": 0.82, "distance": 0.18},
+            {"fichier": "02_guide_bourses.txt", "categorie": "Guides pratiques",
+             "extrait": '<img src=x onerror="alert(1)"> Texte documentaire, pas du HTML.',
+             "section": "Depot", "chunk_index": 9, "similarite": 0.76, "distance": 0.24},
+        ]
+    return {"query": "aide financiere", "resultats": hits, "nb_resultats": len(hits),
+            "nb_documents": len({h["fichier"] for h in hits}), "temps_ms": 25.1,
+            "filtre": "tous les documents indexes"}
+
+
+def test_semantic_search() -> None:
+    fake = scenario()
+    fake.search_resp = search_response()
+    at = run(PAGE_SEARCH)
+    if not no_exception(at, "Recherche : page accessible sans exception"):
+        return
+    check("Recherche : catalogue de l'index appele sans lancer une recherche",
+          ("search_documents",) in fake.calls and not fake.args("search_args"))
+    check("Recherche : seuls les fichiers indexes sont proposes",
+          "02_guide_bourses.txt" in at.selectbox[1].options
+          and "19_formulaire_bourse.txt" not in at.selectbox[1].options)
+    at.text_input[0].set_value("aide financiere")
+    button(at, "Rechercher").click().run()
+    no_exception(at, "Recherche : soumission sans exception")
+    check("Recherche : texte et parametres par defaut transmis",
+          ("aide financiere", 5, None, None) in fake.args("search_args"))
+    txt = page_text(at)
+    check("Recherche : extrait integral et score affiches",
+          "releve de notes et une attestation" in txt and "0.820" in txt)
+    headers = [str(e.value) for e in at.get("html") if '<h3 class="dc-search-source"' in str(e.value)]
+    check("Recherche : un seul en-tete par document, autres passages replies",
+          len(headers) == 1 and any("autre(s) passage(s)" in e.label for e in at.expander))
+    check("Recherche : texte des uploads echappe, pas execute comme HTML",
+          '&lt;img src=x' in txt and '<img src=x' not in txt)
+
+    at.selectbox[0].set_value("Guides pratiques")
+    at.selectbox[1].set_value("02_guide_bourses.txt")
+    at.slider[0].set_value(7)
+    button(at, "Rechercher").click().run()
+    check("Recherche : filtres combines et limite transmis au backend",
+          ("aide financiere", 7, "Guides pratiques", "02_guide_bourses.txt") in fake.args("search_args"))
+
+    fake.search_documents_list.append({"filename": "nouveau_document.txt", "categorie": "Procédures",
+                                       "chunks_count": 2})
+    button(at, "Actualiser l'index").click().run()
+    check("Recherche : nouveau document visible sans redemarrer l'interface",
+          "nouveau_document.txt" in at.selectbox[1].options)
+    check("Recherche : actualisation efface les anciens resultats",
+          "semantic_result" in at.session_state and at.session_state["semantic_result"] is None)
+    button(at, "Effacer la recherche").click().run()
+    check("Recherche : remise a zero du texte et des filtres",
+          at.text_input[0].value == "" and at.selectbox[0].value == "Toutes les catégories")
+    before = len(fake.args("search_args"))
+    button(at, "Rechercher").click().run()
+    check("Recherche : saisie vide rejetee sans requete backend",
+          bool(at.warning) and len(fake.args("search_args")) == before)
+
+    restored = AppTest.from_file(PAGE_SEARCH, default_timeout=TIMEOUT)
+    restored.session_state["semantic_request"] = {
+        "query": "aide financiere", "category": "Guides pratiques",
+        "source_file": "02_guide_bourses.txt", "n_results": 7,
+    }
+    restored.run()
+    check("Recherche : parametres restaures apres nettoyage des widgets entre pages",
+          not restored.exception and restored.text_input[0].value == "aide financiere"
+          and restored.selectbox[1].value == "02_guide_bourses.txt" and restored.slider[0].value == 7)
+
+
+def test_semantic_errors() -> None:
+    fake = scenario()
+    fake.search_resp = search_response([])
+    at = run(PAGE_SEARCH)
+    at.text_input[0].set_value("aucun resultat")
+    button(at, "Rechercher").click().run()
+    check("Recherche : aucun resultat propose d'elargir les filtres",
+          "aucun passage trouve" in page_text(at))
+    fake.search_error = "Le modele d'embedding est indisponible."
+    button(at, "Rechercher").click().run()
+    check("Recherche : panne affichee sans ancien resultat ni faux extrait",
+          "modele d'embedding est indisponible" in page_text(at)
+          and at.session_state["semantic_result"] is None)
+    no_exception(at, "Recherche : formulaire utilisable apres une panne")
+
+    fake = scenario()
+    fake.search_documents_list = []
+    at = run(PAGE_SEARCH)
+    check("Recherche : index vide distingue d'une panne",
+          "aucun document indexe" in page_text(at) and not at.error)
+
+    fake = scenario()
+    fake.search_documents_error = "L'index documentaire est introuvable."
+    at = run(PAGE_SEARCH)
+    check("Recherche : index absent affiche une erreur, pas un index vide",
+          "introuvable" in page_text(at) and not at.info)
+
+    scenario(down=True)
+    at = run(PAGE_SEARCH)
+    no_exception(at, "Recherche : API arretee sans crash de la page")
+    check("Recherche : bouton de reprise disponible si API arretee",
+          button(at, "Réessayer") is not None and "lancez le backend" in page_text(at))
+
+
 # --- 9. Tableau de bord ----------------------------------------------------
 def test_dashboard() -> None:
     scenario()
@@ -570,6 +698,11 @@ def test_transverse() -> None:
     css = (INTERFACE / "assets" / "style.css").read_text(encoding="utf-8", errors="replace")
     check("Design : CSS du design system present", len(css) > 3000, str(len(css)) + " caracteres")
     check("Design : aucune ressource externe dans le CSS", "http://" not in css and "https://" not in css)
+    hidden = " ".join(re.findall(r"([^{}]+)\{[^{}]*display:\s*none[^{}]*\}", css))
+    controls = ("stToolbar", "stSidebarHeader", "stSidebarCollapseButton",
+                "stSidebarCollapsedControl", "stExpandSidebarButton")
+    check("Sidebar : controles natifs et leur toolbar jamais masques",
+          all(f'[data-testid="{control}"]' not in hidden for control in controls))
 
     fichiers = list(INTERFACE.glob("*.py")) + list((INTERFACE / "pages").glob("*.py"))
     reseau = [f.name for f in fichiers
@@ -601,7 +734,8 @@ def main() -> int:
     for fn in (test_structure, test_api_client_unit, test_accueil,
                test_upload_cas_confiance_haute, test_upload_cas_confiance_moyenne,
                test_upload_cas_confiance_faible, test_upload_erreurs_et_exemple,
-               test_questions, test_questions_erreurs, test_dashboard, test_transverse):
+               test_questions, test_questions_erreurs, test_semantic_search, test_semantic_errors,
+               test_dashboard, test_transverse):
         try:
             fn()
         except Exception:

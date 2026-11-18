@@ -54,7 +54,7 @@ class SmokeChecks:
             )
         return response
 
-    def run(self, check_rag: bool = False) -> int:
+    def run(self, check_rag: bool = False, check_search: bool = False) -> int:
         self.request("GET /", "GET", "/", 200)
         self.request("GET /health", "GET", "/health", 200)
         health = self.request("GET /api/health", "GET", "/api/health", 200)
@@ -139,6 +139,45 @@ class SmokeChecks:
             files={"file": ("corrompu.pdf", b"ceci n'est pas un PDF", "application/pdf")},
         )
 
+        for payload, status in [
+            ({"query": ""}, 422),
+            ({"query": "   "}, 422),
+            ({"query": "inscription", "n_results": 21}, 422),
+            ({"query": "inscription", "category": "__inconnue__"}, 400),
+        ]:
+            self.request("POST /api/search saisie invalide", "POST", "/api/search", status, json=payload)
+        self.request("GET /api/search/documents categorie inconnue", "GET",
+                     "/api/search/documents?category=__inconnue__", 400)
+
+        if check_search:
+            indexed = self.request("GET /api/search/documents index reel", "GET", "/api/search/documents", 200)
+            if indexed is not None and indexed.status_code == 200:
+                docs = indexed.json()
+                if docs:
+                    first = docs[0]
+                    response = self.request(
+                        "POST /api/search sans Ollama, filtres combines", "POST", "/api/search", 200,
+                        json={"query": "droits, conditions et demarches administratives", "n_results": 5,
+                              "source_file": first["filename"], "category": first["categorie"]},
+                    )
+                    if response is not None and response.status_code == 200:
+                        body = response.json()
+                        hits = body.get("resultats", [])
+                        valid = (0 < len(hits) <= 5 and body.get("nb_resultats") == len(hits)
+                                 and body.get("nb_documents") == 1 and all(
+                                     h.get("fichier") == first["filename"]
+                                     and h.get("categorie") == first["categorie"] and h.get("extrait")
+                                     for h in hits))
+                        if valid:
+                            self.passed += 1
+                            print("OK     recherche dans l'index reel, extraits et filtres respectes")
+                        else:
+                            self.failed += 1
+                            print("ÉCHEC  resultats semantiques ou filtres invalides")
+                else:
+                    self.failed += 1
+                    print("ÉCHEC  --check-search necessite au moins un document reellement indexe")
+
         if check_rag:
             started = time.perf_counter()
             response = self.request(
@@ -180,10 +219,14 @@ def main() -> int:
         action="store_true",
         help="Exécute également une requête réelle; nécessite ChromaDB, les embeddings et Ollama.",
     )
+    parser.add_argument(
+        "--check-search", action="store_true",
+        help="Teste la recherche semantique dans l'index reel, sans Ollama.",
+    )
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("--timeout doit être positif.")
-    return SmokeChecks(args.base_url, args.timeout).run(check_rag=args.check_rag)
+    return SmokeChecks(args.base_url, args.timeout).run(check_rag=args.check_rag, check_search=args.check_search)
 
 
 if __name__ == "__main__":

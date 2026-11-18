@@ -109,6 +109,67 @@ Sans extrait exploitable dans le périmètre sélectionné, la route renvoie `20
 
 Erreurs : `400` (catégorie inconnue), `422` (question/corps invalide), `503` (pipeline RAG, ChromaDB, modèle local ou Ollama indisponible, ou génération vide). Une panne ne déclenche plus de recherche simulée dans le JSON des chunks et ne renvoie plus de réponse `[MOCK]`. Le message de l'erreur 503 distingue explicitement une indisponibilité technique d'une information manquante ; le détail technique reste dans les logs serveur.
 
+## Recherche sémantique sans Ollama
+
+### `GET /api/search/documents`
+
+Retourne une liste de documents **effectivement présents dans ChromaDB**, regroupés par métadonnée `source`. Le registre JSON et les uploads non indexés ne sont pas utilisés pour construire cette liste. Le paramètre optionnel `?category=...` filtre la liste.
+
+Exemple de format (`200`) :
+
+```json
+[
+  {"filename": "02_guide_bourses.txt", "categorie": "Guides pratiques", "chunks_count": 17}
+]
+```
+
+Une collection existante mais vide donne `[]`. Une collection absente/inaccessible donne `503`, pas une liste vide. Cette route ne charge pas le modèle d'embedding et ne dépend pas d'Ollama.
+
+### `POST /api/search`
+
+Corps JSON :
+
+```json
+{
+  "query": "une aide financière pour poursuivre mes études",
+  "n_results": 5,
+  "category": "Guides pratiques",
+  "source_file": "02_guide_bourses.txt"
+}
+```
+
+`query` est obligatoire (1–2000 caractères, espaces seuls refusés, espaces périphériques retirés). `n_results` est optionnel (1–20, défaut 5) et limite le nombre de **passages**, pas de documents. Les filtres optionnels `category` et `source_file` se combinent avec un ET ; le nom de fichier est celui retourné par `/api/search/documents`.
+
+Exemple de format de réponse (`200`, valeurs illustratives) :
+
+```json
+{
+  "query": "une aide financière pour poursuivre mes études",
+  "resultats": [
+    {
+      "fichier": "02_guide_bourses.txt",
+      "categorie": "Guides pratiques",
+      "extrait": "Texte intégral du passage récupéré…",
+      "section": "2.2 La bourse sociale",
+      "chunk_index": 3,
+      "distance": 0.23,
+      "similarite": 0.77
+    }
+  ],
+  "nb_resultats": 1,
+  "nb_documents": 1,
+  "temps_ms": 42.5,
+  "filtre": "catégorie=Guides pratiques + fichier=02_guide_bourses.txt"
+}
+```
+
+- Les passages sont triés par distance croissante et dédoublonnés par source et indice de chunk ; `chunk_index` est basé sur zéro. La page regroupe ensuite les passages d'une même source, en conservant l'ordre du meilleur passage de chaque document.
+- `similarite = 1 - distance`, bornée à [−1, 1], **uniquement** si les métadonnées de l'index déclarent la métrique `cosine`. Sinon elle vaut `null` et la distance brute reste disponible. Ce score n'est pas une probabilité d'exactitude ni une classification du domaine du document.
+- Une recherche sémantique renvoie les voisins les plus proches ; elle ne garantit pas leur pertinence absolue, même pour une demande hors sujet.
+- Aucun passage dans le périmètre donne `200`, `resultats: []`, `nb_resultats: 0`, `nb_documents: 0`. Un filtre fichier devenu obsolète ne recherche pas dans les autres fichiers.
+- Les ressources sont chargées à la demande, mais ni les résultats ni le catalogue des sources ne sont mis en cache : les nouvelles indexations sont visibles au prochain appel.
+- Erreurs : `400` (catégorie inconnue), `422` (saisie invalide), `503` (index, modèle d'embedding ou moteur de recherche indisponible). Aucun appel au LLM ni repli sur des résultats simulés.
+
 ## `GET /api/categories` et `GET /api/documents`
 
 - `/api/categories` renvoie `{"categories": {<catégorie>: {"nb_documents": ..., "documents": [...] }}, "total_documents": ...}`.
