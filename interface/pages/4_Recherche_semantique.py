@@ -30,6 +30,7 @@ st.session_state.setdefault("semantic_limit", last_request.get("n_results", 5))
 def clear_results() -> None:
     st.session_state["semantic_result"] = None
     st.session_state["semantic_error"] = None
+    st.session_state.pop("semantic_catalog_revision", None)
 
 
 def clear_search() -> None:
@@ -81,6 +82,11 @@ except api_client.ApiError as exc:
         if exc.status == 404 else exc.message
     )
 
+catalog_revision = tuple((doc.get("document_id", doc["filename"]), doc.get("revision", "")) for doc in documents)
+if st.session_state["semantic_result"] is not None and st.session_state.get("semantic_catalog_revision") != catalog_revision:
+    clear_results()
+    st.info("La base documentaire a changé. Relancez la recherche pour consulter des résultats à jour.")
+
 search_ready = catalog_error is None and bool(documents)
 if catalog_error is not None:
     clear_results()
@@ -90,7 +96,7 @@ elif not documents:
     clear_results()
     st.info("Aucun document indexé pour le moment. Déposez un document, puis confirmez son indexation.")
     if theme.button("Importer un document", primary=True):
-        st.switch_page("pages/1_Upload.py")
+        nav.start_upload()
 else:
     st.caption(
         f"{len(documents)} document(s) indexé(s) · "
@@ -98,7 +104,8 @@ else:
         "Recherche locale, sans appel à Ollama."
     )
 categories = [ALL_CATEGORIES] + sorted({doc["categorie"] for doc in documents})
-filenames = [ALL_DOCUMENTS] + sorted({doc["filename"] for doc in documents})
+names = {doc["filename"]: doc.get("display_name", doc["filename"]) for doc in documents}
+filenames = [ALL_DOCUMENTS] + sorted(names, key=lambda filename: names[filename].casefold())
 # Un document supprimé ou une catégorie modifiée dans l'index ne laisse pas un
 # ancien choix invalide dans les widgets lors de la prochaine visite.
 for key, options in (("semantic_category", categories), ("semantic_file", filenames)):
@@ -121,6 +128,7 @@ with st.form("semantic_search_form", border=False):
     with source:
         source_file = st.selectbox(
             "Document", filenames, key="semantic_file", disabled=not search_ready,
+            format_func=lambda filename: names.get(filename, filename),
             help="Les filtres se combinent : le document doit appartenir à la catégorie choisie.",
         )
     with limit:
@@ -146,6 +154,7 @@ if submitted:
         try:
             with st.spinner("Recherche des passages les plus proches…"):
                 st.session_state["semantic_result"] = api_client.semantic_search(**request)
+                st.session_state["semantic_catalog_revision"] = catalog_revision
         except api_client.ApiError as exc:
             st.session_state["semantic_error"] = exc.message
 
@@ -180,7 +189,7 @@ if result is not None:
             groups.setdefault(hit["fichier"], []).append(hit)
         for rank, (filename, passages) in enumerate(groups.items(), 1):
             theme.html(
-                f'<h3 class="dc-search-source">{rank}. {escape(filename)}</h3>'
+                f'<h3 class="dc-search-source">{rank}. {escape(passages[0].get("display_name", filename))}</h3>'
                 f'<p class="dc-search-meta">{escape(passages[0]["categorie"])} · '
                 f'{len(passages)} passage(s) trouvé(s)</p>'
             )

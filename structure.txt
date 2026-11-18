@@ -29,9 +29,12 @@ rag-assistant/
 │       ├── 1_Upload.py
 │       ├── 2_Questions.py
 │       ├── 3_Dashboard.py
-│       └── 4_Recherche_semantique.py
+│       ├── 4_Recherche_semantique.py
+│       └── 5_Documents.py
 ├── src/
 │   ├── categories.py                # Référentiel unique + anciens alias
+│   ├── document_files.py            # Lecture sûre des fichiers et empreintes
+│   ├── document_store.py            # Catalogue indexé, dédoublonnage et CRUD persistant
 │   ├── api/
 │   │   ├── main.py
 │   │   ├── stockage.py

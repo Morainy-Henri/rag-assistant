@@ -12,7 +12,7 @@ APP_NAME = "DocuClassif AI"
 APP_TAGLINE = (
     "Classification et assistant documentaire pour l'administration universitaire"
 )
-APP_VERSION = "v1.2 · Validation documentaire"
+APP_VERSION = "v1.3 · Gestion documentaire"
 
 # Adresse de l'API FastAPI, vue depuis le serveur Streamlit (jamais depuis le navigateur).
 # Surchargeable avec la variable d'environnement DOCUCLASSIF_API_URL.

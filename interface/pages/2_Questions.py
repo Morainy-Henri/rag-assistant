@@ -8,6 +8,7 @@ Une panne de l'API s'affiche dans la conversation : la page ne plante pas.
 
 import sys
 from pathlib import Path
+from html import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # -> interface/
 
@@ -21,7 +22,7 @@ from config import CATEGORY_LABELS
 health, _erreur_api = nav.setup("questions", "Questions & Réponses", "◼")
 
 PORTEES = ["Tous les documents", "Par catégorie", "Par fichier"]
-AUCUN_FICHIER = "— Aucun fichier confirmé —"
+AUCUN_FICHIER = "— Aucun document indexé —"
 AVATARS = {"user": ":material/person:", "assistant": ":material/auto_awesome:"}
 SUGGESTIONS = [
     "Conditions pour obtenir une bourse ?",
@@ -43,11 +44,14 @@ MESSAGE_ACCUEIL = {
 st.session_state.setdefault("chat", [dict(MESSAGE_ACCUEIL)])
 st.session_state.setdefault("pending", None)
 
-# Liste des fichiers confirmés (pour le filtre « Par fichier »)
+# Même catalogue indexé et dédoublonné que la gestion documentaire.
 fichiers: list[str] = []
+file_names: dict[str, str] = {}
 erreur_fichiers = None
 try:
-    fichiers = sorted(doc["filename"] for doc in api_client.documents())
+    docs = api_client.documents()
+    file_names = {doc["filename"]: doc.get("display_name", doc["filename"]) for doc in docs}
+    fichiers = sorted(file_names, key=lambda filename: file_names[filename].casefold())
 except api_client.ApiError as exc:
     erreur_fichiers = exc.message
 
@@ -73,10 +77,10 @@ with f2:
         libelle = cible
     elif portee == "Par fichier":
         options = fichiers or [AUCUN_FICHIER]
-        cible = st.selectbox("Fichier", options, disabled=not fichiers)
+        cible = st.selectbox("Fichier", options, disabled=not fichiers, format_func=lambda filename: file_names.get(filename, filename))
         filtre_categorie = None
         filtre_fichier = cible if fichiers else None
-        libelle = cible if fichiers else "aucun fichier"
+        libelle = file_names.get(cible, cible) if fichiers else "aucun document indexé"
     else:
         st.selectbox("Catégorie", ["—"], disabled=True)
         filtre_categorie, filtre_fichier = None, None
@@ -95,7 +99,7 @@ with f4:
 theme.html(
     f'<div style="display:flex;align-items:center;gap:.45rem;font-size:.78rem;color:{theme.MUTED};'
     f'margin:.15rem 0 .3rem 0">{theme.icon("search", 14, theme.MUTED)}'
-    f'Recherche limitée à <b style="color:{theme.INK}">{libelle}</b></div>'
+    f'Recherche limitée à <b style="color:{theme.INK}">{escape(libelle)}</b></div>'
 )
 if erreur_fichiers:
     theme.error_box(erreur_fichiers)
@@ -119,7 +123,8 @@ def afficher_message(msg: dict) -> None:
         if msg.get("sources"):
             with st.expander(f"Sources · {len(msg['sources'])}", expanded=msg.get("ouvert", False)):
                 for i, src in enumerate(msg["sources"], 1):
-                    st.markdown(f"**{i}. {src['fichier']}**  \n{src['categorie']}")
+                    st.text(f"{i}. {src.get('display_name', src['fichier'])}")
+                    st.caption(src["categorie"])
                     st.caption(src["extrait"])
         if msg.get("meta"):
             m = msg["meta"]
@@ -144,7 +149,7 @@ if question:
     if portee == "Par fichier" and not fichiers:
         st.session_state["chat"].append({
             "role": "assistant", "erreur": True,
-            "content": "Aucun fichier confirmé n'est disponible. Uploadez et confirmez un document d'abord.",
+            "content": "Aucun document indexé n'est disponible. Ajoutez et validez un document d'abord.",
         })
     else:
         try:

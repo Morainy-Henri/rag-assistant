@@ -68,8 +68,8 @@ if erreur:
 # Indicateurs clés
 # ---------------------------------------------------------------------------
 total_docs = len(documents)
-total_chunks = health.get("nb_chunks", 0) if health else sum(d.get("chunks_count", 0) for d in documents)
-non_indexes = sum(1 for d in documents if not d.get("chunks_count"))
+total_chunks = sum(d.get("chunks_count", 0) for d in documents)
+formats = len({d.get("type_original", "") for d in documents})
 couvertes = sum(1 for nom in CATEGORY_NAMES if categories.get(nom, {}).get("nb_documents", 0) > 0)
 moyenne = round(total_chunks / total_docs) if total_docs else 0
 
@@ -79,11 +79,11 @@ theme.stat_cards(
         {"label": "Documents", "value": total_docs, "delta": f"{couvertes} / 5 catégories couvertes", "tone": "indigo"},
         {"label": "Chunks indexés", "value": total_chunks, "delta": f"moy. {moyenne} / document", "muted": True, "tone": "blue"},
         {
-            "label": "Non indexés",
-            "value": non_indexes,
-            "delta": "à indexer" if non_indexes else "tout est indexé",
-            "muted": not non_indexes,
-            "tone": "orange" if non_indexes else "green",
+            "label": "Formats présents",
+            "value": formats,
+            "delta": "documents réellement indexés",
+            "muted": True,
+            "tone": "green",
         },
         {"label": "Modèle", "value": health.get("modele_llm", "—") if health else "—", "delta": "Ollama (local)", "muted": True, "tone": "teal"},
     ]
@@ -161,7 +161,7 @@ with col_docs:
         theme.dataframe(
             [
                 {
-                    "Fichier": d["filename"],
+                    "Document": d.get("display_name", d["filename"]),
                     "Catégorie": d["categorie"],
                     "Format": d.get("type_original", ""),
                     "Chunks": d.get("chunks_count", 0),
@@ -173,7 +173,7 @@ with col_docs:
             height=280,
         )
     else:
-        theme.html('<div class="dc-empty">Aucun document confirmé pour le moment.</div>')
+        theme.html('<div class="dc-empty">Aucun document indexé pour le moment.</div>')
 
 with col_sante:
     theme.section("Qualité du système", "API")
@@ -186,12 +186,13 @@ with col_sante:
         '<div class="dc-card">'
         f'<div class="dc-rowline"><span>Modèle de langue</span><b>{health.get("modele_llm", "—") if health else "—"}</b></div>'
         f'<div class="dc-rowline"><span>Modèle d\'embedding</span><b>{health.get("modele_embedding", "—") if health else "—"}</b></div>'
-        f'<div class="dc-rowline"><span>Documents non indexés</span><b>{non_indexes}</b></div>'
+        f'<div class="dc-rowline"><span>Documents indexés</span><b>{total_docs}</b></div>'
         f'<div class="dc-rowline"><span>Catégories couvertes</span><b>{couvertes} / {len(CATEGORY_NAMES)}</b></div>'
         "</div>"
     )
 
 st.caption(
-    "Sources : /api/health, /api/categories et /api/documents. L'historique des questions "
+    "Sources : catalogue ChromaDB partagé par /api/health, /api/categories et /api/documents. "
+    "Les uploads non indexés ne sont pas comptés. L'historique des questions "
     "et des classifications n'est pas exposé par l'API : il n'est pas affiché."
 )

@@ -2,35 +2,26 @@
 
 from __future__ import annotations
 
-import json
 import logging
-import re
-import uuid
 from collections import Counter
-from datetime import date
-from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from src.api.routes.search import router as search_router
+from src.api.routes.documents import router as documents_router, document_call
+from src.document_store import DocumentError, get_document_store
+from src.document_files import ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, DocumentFileError, extract_text, safe_filename
 from src.categories import CATEGORY_LABELS, normalize_category
 from src.rag.classifier import (
     classification_unavailable,
     classify_with_alternatives,
 )
-
-# --- JOUR 5 A2 : INGESTION + RAG RÉEL ---
-try:
-    from src.ingestion.ingest_upload import ingest_uploaded_document
-    print("✅ Ingestion upload chargée")
-except Exception as e:
-    print(f"⚠️ ingest_upload indisponible ({e})")
-    ingest_uploaded_document = None
 
 try:
     from src.rag.rag_pipeline import RAGPipeline
@@ -46,15 +37,10 @@ except Exception as e:
     get_rag_pipeline = None
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-UPLOAD_DIR = PROJECT_ROOT / "data" / "uploads"
-REGISTRY_FILE = PROJECT_ROOT / "data" / "documents_registry.json"
-CHUNKS_FILE = PROJECT_ROOT / "data" / "chunks" / "all_chunks.json"
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 LLM_MODEL = "llama3.2"
 EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
 CATEGORIES = CATEGORY_LABELS
-ALLOWED_EXTENSIONS = {".pdf", ".txt", ".docx"}
 
 # --- JOUR 6 A1 : LOGS ---
 LOG_DIR = PROJECT_ROOT / "logs"
@@ -70,12 +56,10 @@ logging.basicConfig(
 logger = logging.getLogger("api")
 logger.info("=== API DocuClassif AI démarrée ===")
 
-UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-
 app = FastAPI(
     title="DocuClassif AI — API",
     description="API de classification et de recherche dans les documents institutionnels",
-    version="1.2.0",
+    version="1.3.0",
 )
 app.add_middleware(
     CORSMiddleware,
@@ -85,6 +69,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(search_router)
+app.include_router(documents_router)
 
 # --- JOUR 6 A1 : GESTION D'ERREURS GLOBALE ---
 @app.exception_handler(Exception)
@@ -150,14 +135,6 @@ class QueryResponse(BaseModel):
     nb_chunks_trouves: int
 
 
-class DocumentInfo(BaseModel):
-    filename: str
-    categorie: str
-    date_ajout: str
-    type_original: str
-    chunks_count: int
-
-
 class HealthResponse(BaseModel):
     status: str
     modele_llm: str
@@ -165,79 +142,18 @@ class HealthResponse(BaseModel):
     nb_documents: int
     nb_chunks: int
     categories: dict[str, int]
+    index_disponible: bool
+    erreur_index: str | None = None
 
 
 # ---------------------------------------------------------------------------
 # Fichiers et données
 # ---------------------------------------------------------------------------
-def load_registry() -> dict[str, dict[str, Any]]:
-    if not REGISTRY_FILE.exists():
-        return {}
-    try:
-        registry = json.loads(REGISTRY_FILE.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=500, detail="Le registre JSON est invalide.") from exc
-    if not isinstance(registry, dict):
-        raise HTTPException(status_code=500, detail="Le registre doit être un objet JSON.")
-    # Compatibilité des registres existants, sans écriture ni migration destructive.
-    for info in registry.values():
-        if not isinstance(info, dict):
-            raise HTTPException(status_code=500, detail="Une entrée du registre est invalide.")
-        info["categorie"] = normalize_category(info.get("categorie", "Non classifié"))
-    return registry
-
-
-def save_registry(registry: dict[str, dict[str, Any]]) -> None:
-    REGISTRY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = REGISTRY_FILE.with_suffix(".json.tmp")
-    temporary_path.write_text(json.dumps(registry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary_path.replace(REGISTRY_FILE)
-
-
-def load_chunks() -> list[dict[str, Any]]:
-    if not CHUNKS_FILE.exists():
-        return []
-    try:
-        chunks = json.loads(CHUNKS_FILE.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=500, detail="Le fichier de chunks JSON est invalide.") from exc
-    if not isinstance(chunks, list):
-        raise HTTPException(status_code=500, detail="Le fichier de chunks doit contenir une liste.")
-    return chunks
-
-
 def extract_uploaded_text(filename: str, content: bytes) -> tuple[str, int]:
-    extension = Path(filename).suffix.lower()
-    if extension == ".pdf":
-        try:
-            import pymupdf
-            with pymupdf.open(stream=content, filetype="pdf") as pdf:
-                page_texts = [page.get_text().strip() for page in pdf]
-                return "\n\n".join(text for text in page_texts if text), len(page_texts)
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"PDF illisible : {exc}") from exc
-    if extension == ".docx":
-        try:
-            from docx import Document
-            document = Document(BytesIO(content))
-            blocks = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
-            for table in document.tables:
-                for row in table.rows:
-                    cells = [cell.text.strip() for cell in row.cells]
-                    if any(cells):
-                        blocks.append(" | ".join(cells))
-            return "\n\n".join(blocks), 0
-        except ImportError as exc:
-            raise HTTPException(status_code=500, detail="Le support DOCX nécessite python-docx.") from exc
-        except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"DOCX illisible : {exc}") from exc
-    if extension == ".txt":
-        try:
-            text = content.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = content.decode("latin-1")
-        return text, 1
-    raise HTTPException(status_code=400, detail="Format non supporté.")
+    try:
+        return extract_text(filename, content)
+    except DocumentFileError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def classify_text_real(text: str) -> dict[str, Any]:
@@ -260,117 +176,57 @@ def classify_text_real(text: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 @app.get("/api/health", response_model=HealthResponse, tags=["Système"])
 def health_check() -> HealthResponse:
-    registry = load_registry()
-    chunks = load_chunks()
-    counts = Counter(item.get("categorie", "Non classifié") for item in registry.values())
-    logger.info(f"Health check: {len(registry)} docs, {len(chunks)} chunks")
-    return HealthResponse(status="ok", modele_llm=LLM_MODEL, modele_embedding=EMBEDDING_MODEL.rsplit("/", 1)[-1], nb_documents=len(registry), nb_chunks=len(chunks), categories={category: counts.get(category, 0) for category in CATEGORIES})
+    try:
+        documents = get_document_store().list_documents()
+        index_available, error = True, None
+    except DocumentError as exc:
+        documents, index_available, error = [], False, str(exc)
+    counts = Counter(document["categorie"] for document in documents)
+    return HealthResponse(
+        status="ok" if index_available else "index_indisponible",
+        modele_llm=LLM_MODEL, modele_embedding=EMBEDDING_MODEL.rsplit("/", 1)[-1],
+        nb_documents=len(documents), nb_chunks=sum(doc["chunks_count"] for doc in documents),
+        categories={category: counts.get(category, 0) for category in CATEGORIES},
+        index_disponible=index_available, erreur_index=error,
+    )
 
 
 @app.post("/api/upload", response_model=ClassificationResult, tags=["Documents"])
 async def upload_document(file: UploadFile = File(...)) -> ClassificationResult:
-    if not file.filename:
-        raise HTTPException(status_code=400, detail="Le fichier n'a pas de nom.")
-    safe_name = Path(file.filename.replace(chr(92), "/")).name
-    extension = Path(safe_name).suffix.lower()
-    if extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(status_code=400, detail="Formats acceptés : PDF, TXT et DOCX.")
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Le fichier dépasse la limite de 20 Mo.")
-    if not content:
-        raise HTTPException(status_code=400, detail="Le fichier est vide.")
     try:
-        text, _page_count = extract_uploaded_text(safe_name, content)
+        if not file.filename:
+            raise HTTPException(status_code=400, detail="Le fichier n'a pas de nom.")
+        try:
+            safe_name = safe_filename(file.filename)
+        except DocumentFileError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if Path(safe_name).suffix.lower() not in ALLOWED_EXTENSIONS:
+            raise HTTPException(status_code=400, detail="Formats acceptés : PDF, TXT et DOCX.")
+        content = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Le fichier dépasse la limite de 20 Mo.")
+        if not content:
+            raise HTTPException(status_code=400, detail="Le fichier est vide.")
+        text, _page_count = await run_in_threadpool(extract_uploaded_text, safe_name, content)
     finally:
         await file.close()
     if len(text.strip()) < 50:
         raise HTTPException(status_code=422, detail="Le fichier ne contient pas assez de texte exploitable (50 caractères minimum).")
-    file_id = uuid.uuid4().hex[:8]
-    stored_name = f"{file_id}_{safe_name}"
-    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    (UPLOAD_DIR / stored_name).write_bytes(content)
-    logger.info(f"Upload {safe_name} -> {stored_name} ({len(text)} chars)")
-    result = classify_text_real(text)
-    logger.info(f"Classification {safe_name}: {result['categorie']} ({result['confiance']:.2f})")
-    response = ClassificationResult(
+    result = await run_in_threadpool(classify_text_real, text)
+    analysis = {key: result[key] for key in ("categorie", "confiance", "classification_disponible", "domaine")}
+    file_id = await run_in_threadpool(
+        document_call, get_document_store().save_upload, safe_name, content, analysis,
+    )
+    logger.info("Upload %s -> %s (%s caractères), catégorie %s", safe_name, file_id, len(text), result["categorie"])
+    return ClassificationResult(
         **result, file_id=file_id, filename=safe_name,
         text_preview=text[:300] + ("..." if len(text) > 300 else ""),
     )
-    # Conserver l'avertissement initial même après un redémarrage de l'API.
-    # Le nom avec un point ne correspond pas au glob <file_id>_* des uploads.
-    analysis_path = UPLOAD_DIR / f"{file_id}.analysis.json"
-    temporary_path = analysis_path.with_suffix(".json.tmp")
-    temporary_path.write_text(json.dumps(response.model_dump(include={
-        "categorie", "confiance", "classification_disponible", "domaine",
-    }), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary_path.replace(analysis_path)
-    return response
 
 
 @app.post("/api/confirm", tags=["Documents"])
 def confirm_classification(request: ConfirmRequest) -> dict[str, Any]:
-    category = normalize_category(request.categorie)
-    if category not in CATEGORIES:
-        raise HTTPException(status_code=400, detail=f"Catégorie invalide. Choix : {CATEGORIES}")
-    if not re.fullmatch(r"[0-9a-fA-F]{8}", request.file_id):
-        raise HTTPException(status_code=400, detail="file_id invalide.")
-    matches = list(UPLOAD_DIR.glob(f"{request.file_id}_*"))
-    if len(matches) != 1 or not matches[0].is_file():
-        raise HTTPException(status_code=404, detail="Fichier temporaire introuvable ou expiré.")
-    stored_path = matches[0]
-    original_name = stored_path.name[len(request.file_id) + 1 :]
-    
-    # --- JOUR 5 A2 : VRAIE INGESTION ---
-    try:
-        _, page_count = extract_uploaded_text(original_name, stored_path.read_bytes())
-    except HTTPException:
-        page_count = 0
-    
-    # Ingestion réelle si disponible
-    nb_chunks = 0
-    if ingest_uploaded_document is not None:
-        try:
-            text, _ = extract_uploaded_text(original_name, stored_path.read_bytes())
-            nb_chunks = ingest_uploaded_document(stored_path.name, text, category)
-            logger.info(f"Confirm {original_name} -> {category} : {nb_chunks} chunks indexés")
-        except Exception as e:
-            logger.error(f"Erreur ingestion {original_name}: {e}", exc_info=True)
-            nb_chunks = 0
-    
-    registry = load_registry()
-    registry_key = stored_path.name
-    registry_entry: dict[str, Any] = {
-        "categorie": category,
-        "date_ajout": date.today().isoformat(),
-        "type_original": stored_path.suffix.lstrip(".").upper(),
-        "chunks_count": nb_chunks,
-        "status": "indexé" if nb_chunks > 0 else "confirmé, indexation à effectuer",
-        "validation_manuelle": True,
-    }
-    try:
-        analysis = json.loads((UPLOAD_DIR / f"{request.file_id}.analysis.json").read_text(encoding="utf-8"))
-        if isinstance(analysis, dict):
-            registry_entry["classification_initiale"] = analysis
-    except (OSError, ValueError):
-        # Un ancien upload sans analyse reste confirmable : aucun veto de domaine.
-        pass
-    if page_count > 0:
-        registry_entry["pages"] = page_count
-    registry[registry_key] = registry_entry
-    save_registry(registry)
-    message = (
-        f"Document '{original_name}' confirmé et indexé ({nb_chunks} passages). "
-        "Il peut être utilisé dans la recherche et les questions."
-        if nb_chunks > 0 else
-        f"Document '{original_name}' confirmé, mais pas encore indexé. "
-        "Il ne sera utilisable qu'après une indexation réussie."
-    )
-    return {
-        "status": "success", "message": message, "file_id": request.file_id,
-        "categorie": category, "source_file": stored_path.name,
-        "indexe": nb_chunks > 0, "nb_chunks": nb_chunks, "validation_manuelle": True,
-    }
+    return document_call(get_document_store().confirm_upload, request.file_id, request.categorie)
 
 
 @app.post("/api/query", response_model=QueryResponse, tags=["Recherche"])
@@ -406,29 +262,14 @@ def query_documents(request: QueryRequest) -> QueryResponse:
         raise HTTPException(status_code=503, detail=unavailable_message) from exc
 
 
-@app.get("/api/documents", response_model=list[DocumentInfo], tags=["Documents"])
-def list_documents(category: str | None = Query(default=None)) -> list[DocumentInfo]:
-    category = normalize_category(category) if category else None
-    if category and category not in CATEGORIES:
-        raise HTTPException(status_code=400, detail=f"Catégorie invalide. Choix : {CATEGORIES}")
-    registry = load_registry()
-    chunk_counts = Counter(chunk.get("source", "") for chunk in load_chunks())
-    documents = []
-    for filename, info in sorted(registry.items()):
-        if category and info.get("categorie") != category:
-            continue
-        documents.append(DocumentInfo(filename=filename, categorie=info.get("categorie", "Non classifié"), date_ajout=info.get("date_ajout", "inconnu"), type_original=info.get("type_original", "inconnu"), chunks_count=info.get("chunks_count", chunk_counts.get(filename, 0))))
-    return documents
-
-
 @app.get("/api/categories", tags=["Documents"])
 def get_categories() -> dict[str, Any]:
-    registry = load_registry()
+    documents = document_call(get_document_store().list_documents)
     categories = {}
     for category in CATEGORIES:
-        filenames = sorted(filename for filename, info in registry.items() if info.get("categorie") == category)
+        filenames = sorted(doc["filename"] for doc in documents if doc["categorie"] == category)
         categories[category] = {"nb_documents": len(filenames), "documents": filenames}
-    return {"categories": categories, "total_documents": len(registry)}
+    return {"categories": categories, "total_documents": len(documents)}
 
 
 @app.get("/health", include_in_schema=False)
@@ -437,4 +278,4 @@ def legacy_health() -> dict[str, str]:
 
 @app.get("/", include_in_schema=False)
 def root() -> dict[str, str]:
-    return {"application": "DocuClassif AI", "version": "1.2.0", "documentation": "/docs"}
+    return {"application": "DocuClassif AI", "version": "1.3.0", "documentation": "/docs"}

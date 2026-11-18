@@ -11,7 +11,8 @@ from functools import lru_cache
 from threading import Lock
 from typing import Any
 
-from src.categories import category_storage_values, normalize_category
+from src.categories import normalize_category
+from src.document_store import DocumentError, get_document_store
 from src.ingestion.ingest import CHROMA_PATH, COLLECTION_NAME, EMBEDDING_MODEL
 
 
@@ -26,8 +27,8 @@ class DocumentRetriever:
         self._client_lock = Lock()
         self._model_lock = Lock()
 
-    def get_collection(self) -> Any:
-        """Ouvre l'index existant, sans créer une collection vide à sa place."""
+    def get_collection(self, *, create: bool = False) -> Any:
+        """Lecture sans création ; seul un ajout confirmé peut initialiser un index absent."""
         with self._client_lock:
             if self._client is None:
                 try:
@@ -41,7 +42,15 @@ class DocumentRetriever:
         try:
             # Pas de cache de la collection ni des résultats : les uploads indexés
             # et les éventuelles reconstructions sont visibles au prochain appel.
-            collection = self._client.get_collection(COLLECTION_NAME)
+            try:
+                collection = self._client.get_collection(COLLECTION_NAME)
+            except Exception as missing:
+                from chromadb.errors import NotFoundError
+                if not create or not isinstance(missing, NotFoundError):
+                    raise
+                collection = self._client.get_or_create_collection(
+                    COLLECTION_NAME, metadata={"hnsw:space": "cosine", "embedding_model": EMBEDDING_MODEL},
+                )
         except Exception as exc:
             raise SearchUnavailableError(
                 "L'index documentaire est introuvable ou inaccessible. S'il n'a pas "
@@ -73,24 +82,11 @@ class DocumentRetriever:
         return self._embedder
 
     def indexed_documents(self) -> list[dict[str, Any]]:
-        """Un document par source réellement présente dans ChromaDB, pas dans le registre."""
-        collection = self.get_collection()
-        data = collection.get(include=["metadatas"])
-        documents: dict[str, dict[str, Any]] = {}
-        for metadata in data.get("metadatas") or []:
-            if not metadata or not isinstance(metadata.get("source"), str):
-                continue
-            source = metadata["source"]
-            if not source.strip():
-                continue
-            if source not in documents:
-                documents[source] = {
-                    "filename": source,
-                    "categorie": normalize_category(metadata.get("categorie") or "Non classifié"),
-                    "chunks_count": 0,
-                }
-            documents[source]["chunks_count"] += 1
-        return sorted(documents.values(), key=lambda item: item["filename"].casefold())
+        """Catalogue canonique identique à la gestion documentaire et au tableau de bord."""
+        try:
+            return get_document_store().list_documents()
+        except DocumentError as exc:
+            raise SearchUnavailableError(str(exc)) from exc
 
     def search(
         self,
@@ -99,73 +95,69 @@ class DocumentRetriever:
         category: str | None = None,
         source_file: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Retourne les passages les plus proches, du plus proche au plus éloigné.
+        """Interroge seulement la source canonique de chaque contenu indexé.
 
-        La similarité cosinus n'est calculée que pour un index déclaré en mode
-        cosine. Une distance d'un autre type n'est jamais présentée comme ce score.
+        Les anciens noms de sources restent acceptés comme filtres d'un groupe.
+        Le calcul du vecteur est hors verrou ; le périmètre est relu ensuite pour
+        ne pas rechercher une version supprimée ou remplacée pendant ce calcul.
         """
-        collection = self.get_collection()
-        count = collection.count()
-        if not count:
-            return []
+        store = get_document_store()
+        category = normalize_category(category) if category else None
 
-        clauses = []
-        if category:
-            values = category_storage_values(category)
-            clauses.append({"categorie": {"$in": values}} if len(values) > 1 else {"categorie": values[0]})
-        if source_file:
-            clauses.append({"source": source_file})
-        where = {"$and": clauses} if len(clauses) > 1 else clauses[0] if clauses else None
+        def select(documents):
+            return [doc for doc in documents
+                    if (not category or doc.info["categorie"] == category)
+                    and (not source_file or source_file == doc.id or source_file in doc.sources)]
 
-        # Un filtre sans document ne nécessite pas de charger/encoder avec le modèle.
-        if where and not collection.get(where=where, limit=1, include=["metadatas"])["ids"]:
-            return []
-
-        embedding = self.get_embedder().encode(
-            question.strip(), normalize_embeddings=True, convert_to_numpy=True,
-        ).tolist()
-        results = collection.query(
-            query_embeddings=[embedding],
-            n_results=min(n_results, count),
-            where=where,
-            include=["documents", "metadatas", "distances"],
-        )
-        documents = (results.get("documents") or [[]])[0]
-        metadatas = (results.get("metadatas") or [[]])[0]
-        distances = (results.get("distances") or [[]])[0]
-        cosine = (collection.metadata or {}).get("hnsw:space") == "cosine"
-        chunks = []
-        for index, text in enumerate(documents):
-            if not text or not text.strip():
-                continue
-            metadata = metadatas[index] or {}
-            source = metadata.get("source")
-            if not isinstance(source, str) or not source.strip():
-                continue
-            distance = distances[index] if index < len(distances) else None
-            distance = float(distance) if distance is not None else None
-            if distance is not None and not math.isfinite(distance):
-                distance = None
-            similarity = max(-1.0, min(1.0, 1.0 - distance)) if cosine and distance is not None else None
-            chunks.append({
-                "text": text,
-                "source": source,
-                "categorie": normalize_category(metadata.get("categorie") or "Non classifié"),
-                "distance": distance,
-                "similarite": round(similarity, 4) if similarity is not None else None,
-                "chunk_index": int(metadata.get("chunk_index", 0)),
-                "section": str(metadata.get("section") or ""),
-            })
-
-        chunks.sort(key=lambda chunk: chunk["distance"] if chunk["distance"] is not None else math.inf)
-        unique_chunks = []
-        seen = set()
-        for chunk in chunks:
-            key = (chunk["source"], chunk["chunk_index"])
-            if key not in seen:
-                unique_chunks.append(chunk)
-                seen.add(key)
-        return unique_chunks
+        try:
+            with store.index_view() as (_, documents, _):
+                if not select(documents):
+                    return []
+            embedding = self.get_embedder().encode(
+                question.strip(), normalize_embeddings=True, convert_to_numpy=True,
+            ).tolist()
+            with store.index_view() as (collection, documents, _):
+                selected = select(documents)
+                if not selected:
+                    return []
+                names = [doc.filename for doc in selected]
+                where = {"source": {"$in": names}} if len(names) > 1 else {"source": names[0]}
+                results = collection.query(
+                    query_embeddings=[embedding], n_results=min(n_results, sum(len(doc.rows) for doc in selected)),
+                    where=where, include=["documents", "metadatas", "distances"],
+                )
+                mapping = {doc.filename: doc for doc in selected}
+                cosine = (collection.metadata or {}).get("hnsw:space") == "cosine"
+                chunks = []
+                texts = (results.get("documents") or [[]])[0]
+                metadatas = (results.get("metadatas") or [[]])[0]
+                distances = (results.get("distances") or [[]])[0]
+                for index, text in enumerate(texts):
+                    metadata = metadatas[index] or {}
+                    doc = mapping.get(metadata.get("source"))
+                    if doc is None or not text or not text.strip():
+                        continue
+                    distance = float(distances[index]) if index < len(distances) and distances[index] is not None else None
+                    if distance is not None and not math.isfinite(distance):
+                        distance = None
+                    similarity = max(-1.0, min(1.0, 1.0 - distance)) if cosine and distance is not None else None
+                    chunks.append({
+                        "text": text, "source": doc.filename, "document_id": doc.id,
+                        "display_name": doc.info["display_name"], "categorie": doc.info["categorie"],
+                        "distance": distance, "similarite": round(similarity, 4) if similarity is not None else None,
+                        "chunk_index": int(metadata.get("chunk_index", 0)),
+                        "section": str(metadata.get("section") or ""),
+                    })
+                chunks.sort(key=lambda chunk: chunk["distance"] if chunk["distance"] is not None else math.inf)
+                seen, unique = set(), []
+                for chunk in chunks:
+                    key = (chunk["document_id"], chunk["chunk_index"])
+                    if key not in seen:
+                        unique.append(chunk)
+                        seen.add(key)
+                return unique
+        except DocumentError as exc:
+            raise SearchUnavailableError(str(exc)) from exc
 
 
 @lru_cache(maxsize=1)

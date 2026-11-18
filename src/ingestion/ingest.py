@@ -49,8 +49,8 @@ def load_chunks(path: Path = CHUNKS_PATH) -> list[dict[str, Any]]:
     except json.JSONDecodeError as exc:
         raise IngestionDataError(f"JSON invalide dans {path} : {exc}") from exc
 
-    if not isinstance(chunks, list) or not chunks:
-        raise IngestionDataError("Le fichier de chunks doit contenir une liste non vide.")
+    if not isinstance(chunks, list):
+        raise IngestionDataError("Le fichier de chunks doit contenir une liste.")
 
     ids: set[str] = set()
     for index, chunk in enumerate(chunks):
@@ -88,8 +88,8 @@ def load_registry(path: Path = REGISTRY_PATH) -> dict[str, dict[str, Any]]:
     except json.JSONDecodeError as exc:
         raise IngestionDataError(f"JSON invalide dans {path} : {exc}") from exc
 
-    if not isinstance(registry, dict) or not registry:
-        raise IngestionDataError("Le registre doit être un objet JSON non vide.")
+    if not isinstance(registry, dict):
+        raise IngestionDataError("Le registre doit être un objet JSON.")
 
     for source, entry in registry.items():
         if not isinstance(entry, dict):
@@ -131,14 +131,6 @@ def validate_inputs(
         )
 
     chunk_categories = Counter(registry[chunk["source"]]["categorie"] for chunk in chunks)
-    present_categories = set(chunk_categories)
-    absent_categories = CATEGORIES - present_categories
-    if absent_categories:
-        raise IngestionDataError(
-            "Aucune source indexable dans ces catégories : "
-            + ", ".join(sorted(absent_categories))
-        )
-
     return chunk_categories
 
 
@@ -180,10 +172,21 @@ def _get_collection(client: Any, rebuild: bool) -> Any:
 
 
 def ingest_all(rebuild: bool = False) -> int:
+    """Sérialise l'ingestion du corpus avec les mutations HTTP du même dépôt."""
+    from src.document_store import get_document_store
+    with get_document_store().locked():
+        return _ingest_all(rebuild)
+
+
+def _ingest_all(rebuild: bool = False) -> int:
     """Valide les entrées, calcule les embeddings et les stocke dans ChromaDB."""
     chunks = load_chunks()
     registry = load_registry()
     category_counts = validate_inputs(chunks, registry)
+
+    if not chunks:
+        print("Aucun passage préparé à indexer. Les uploads existants ne sont pas modifiés.")
+        return 0
 
     # Imports différés : --validate-only fonctionne sans avoir installé les paquets lourds.
     try:
@@ -213,6 +216,15 @@ def ingest_all(rebuild: bool = False) -> int:
 
     CHROMA_PATH.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(CHROMA_PATH))
+    if rebuild:
+        try:
+            existing = client.get_collection(COLLECTION_NAME)
+        except chromadb.errors.NotFoundError:
+            existing = None
+        if existing:
+            current_sources = {meta.get("source") for meta in existing.get(include=["metadatas"])["metadatas"] if meta}
+            if current_sources - {chunk["source"] for chunk in chunks}:
+                raise RuntimeError("Reconstruction refusée : elle effacerait des documents ajoutés ou remplacés via l'interface. Utilisez la gestion documentaire.")
     collection = _get_collection(client, rebuild=rebuild)
 
     for start in range(0, len(chunks), BATCH_SIZE):
@@ -228,11 +240,9 @@ def ingest_all(rebuild: bool = False) -> int:
 
     indexed = collection.count()
     print(f"Indexation terminée : {indexed} chunks dans {CHROMA_PATH}")
-    if indexed != len(chunks):
-        raise RuntimeError(
-            f"ChromaDB contient {indexed} chunks, {len(chunks)} attendus. "
-            "Si le corpus a changé, relance avec --rebuild pour retirer les anciens chunks."
-        )
+    indexed_ids = set(collection.get(ids=[chunk["id"] for chunk in chunks], include=["metadatas"])["ids"])
+    if indexed_ids != {chunk["id"] for chunk in chunks}:
+        raise RuntimeError("Certains passages préparés n'ont pas été écrits. Les documents existants sont conservés.")
     return indexed
 
 

@@ -69,3 +69,7 @@ preuve_tests_B1.txt
 interface_B1.zip
 *.log
 chroma_db/
+
+# Mutations documentaires locales (verrou et fichiers de compensation)
+data/.documents.lock
+data/.document-transaction-*/

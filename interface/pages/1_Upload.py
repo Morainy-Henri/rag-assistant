@@ -36,14 +36,19 @@ st.session_state.setdefault("up_result", None)     # réponse de /api/upload
 st.session_state.setdefault("up_nom", "")
 st.session_state.setdefault("up_done", None)       # réponse de /api/confirm
 st.session_state.setdefault("up_changer", False)   # cas confiance haute : sélection ouverte
+st.session_state.setdefault("up_target", None)
+st.session_state.setdefault("up_nonce", 0)
 st.session_state.setdefault("up_historique", [])   # classifications confirmées (session)
 
 
-def reinitialiser() -> None:
+def reinitialiser(clear_target: bool = False) -> None:
     st.session_state["up_step"] = 0
     st.session_state["up_result"] = None
     st.session_state["up_done"] = None
     st.session_state["up_changer"] = False
+    st.session_state["up_nonce"] += 1
+    if clear_target:
+        st.session_state["up_target"] = None
 
 
 def charger_exemple() -> None:
@@ -111,11 +116,19 @@ def show_domain_assessment(result: dict) -> None:
 # ---------------------------------------------------------------------------
 # En-tête + étapes
 # ---------------------------------------------------------------------------
+target = st.session_state["up_target"]
 theme.page_header(
-    "Upload & Classification",
+    "Remplacer un document" if target else "Upload & Classification",
     "Administration universitaire : vérifiez la catégorie et le domaine, puis validez votre choix.",
     eyebrow="Documents administratifs universitaires",
 )
+if target and st.session_state["up_step"] < 3:
+    theme.html(f'<div class="dc-note">Nouvelle version de <b>{escape(target["display_name"])}</b>. '
+               "L'ancienne version reste active jusqu'à la réussite du remplacement.</div>")
+    if theme.button("Annuler et revenir à la gestion"):
+        ident = target["document_id"]
+        reinitialiser(clear_target=True)
+        nav.open_documents(ident)
 theme.stepper(ETAPES, st.session_state["up_step"])
 
 if health is None:
@@ -127,7 +140,7 @@ if health is None:
 if st.session_state["up_step"] == 0:
     col_main, col_side = st.columns([1.45, 1], gap="medium")
     with col_main:
-        uploaded = st.file_uploader("Fichier à analyser", type=["pdf", "docx", "txt"])
+        uploaded = st.file_uploader("Fichier à analyser", type=["pdf", "docx", "txt"], key=f"upload_file_{st.session_state['up_nonce']}")
         st.caption("Formats acceptés : PDF, DOCX, TXT — 20 Mo maximum.")
         extrait = st.text_area(
             "Extrait de texte (optionnel)",
@@ -164,7 +177,7 @@ if st.session_state["up_step"] == 0:
                 with st.spinner("Extraction et classification en cours (le modèle local peut prendre un moment)…"):
                     resultat = api_client.upload(nom, contenu)
             except api_client.ApiError as exc:
-                theme.error_box(exc.message)
+                st.error(exc.message)
             else:
                 st.session_state["up_result"] = resultat
                 st.session_state["up_nom"] = nom
@@ -332,15 +345,23 @@ elif st.session_state["up_step"] == 2:
     if choix:
         try:
             with st.spinner("Indexation du document…"):
-                reponse = api_client.confirm(file_id, choix)
+                reponse = (
+                    api_client.replace_document(target["document_id"], file_id, choix, target["revision"])
+                    if target else api_client.confirm(file_id, choix)
+                )
         except api_client.ApiError as exc:
-            theme.error_box(exc.message)
+            st.error(exc.message)
         else:
             st.session_state["up_done"] = reponse
             st.session_state["up_step"] = 3
             indexe = bool(reponse.get("indexe", False))
+            if indexe:
+                nav.documents_changed()
+            document_id = reponse.get("document_id") or file_id
+            st.session_state["up_historique"] = [row for row in st.session_state["up_historique"] if row.get("_document_id") != document_id]
             st.session_state["up_historique"].insert(0, {
-                "Fichier": nom,
+                "_document_id": document_id,
+                "Fichier": reponse.get("display_name", nom),
                 "Catégorie": choix,
                 "Confiance catégorie": f"{pourcentage(confiance)} %" if classification_available else "Non évaluée",
                 "Statut": "Indexé" if indexe else "Confirmé, non indexé",
@@ -361,8 +382,8 @@ elif st.session_state["up_step"] == 3:
     )
     theme.html(
         '<div class="dc-card">'
-        f'<div style="font-size:.76rem;color:{theme.MUTED}">{"Fichier indexé sous" if indexe else "Fichier confirmé sous"}</div>'
-        f'<div style="font-weight:600;margin:.2rem 0 .6rem 0">{escape(done.get("source_file", ""))}</div>'
+        f'<div style="font-size:.76rem;color:{theme.MUTED}">{"Document indexé" if indexe else "Document confirmé"}</div>'
+        f'<div style="font-weight:600;margin:.2rem 0 .6rem 0">{escape(done.get("display_name") or st.session_state["up_nom"])}</div>'
         f'<div class="dc-kv"><span>Catégorie <b>{escape(done.get("categorie", ""))}</b></span>'
         f"<span>Chunks indexés <b>{nb_chunks}</b></span></div></div>"
     )
@@ -376,24 +397,34 @@ elif st.session_state["up_step"] == 3:
         if theme.button("Réessayer l'indexation", primary=True):
             try:
                 with st.spinner("Nouvelle tentative d'indexation…"):
-                    response = api_client.confirm(done["file_id"], done["categorie"])
+                    response = (
+                        api_client.replace_document(target["document_id"], done["file_id"], done["categorie"], target["revision"])
+                        if target else api_client.confirm(done["file_id"], done["categorie"])
+                    )
             except api_client.ApiError as exc:
-                theme.error_box(exc.message)
+                st.error(exc.message)
             else:
                 st.session_state["up_done"] = response
+                if response.get("indexe"):
+                    nav.documents_changed()
                 if st.session_state["up_historique"]:
                     st.session_state["up_historique"][0]["Statut"] = (
                         "Indexé" if response.get("indexe") else "Confirmé, non indexé"
                     )
                 st.rerun()
     st.write("")
-    c1, c2, _ = st.columns([1, 1.2, 2], gap="small")
+    c1, c2, c3 = st.columns([1.2, 1, 1.4], gap="small")
     with c1:
-        if theme.button("Poser une question", primary=True, full=True):
-            st.switch_page("pages/2_Questions.py")
+        if theme.button("Gérer ce document", primary=True, full=True, disabled=not indexe):
+            ident = done.get("document_id")
+            st.session_state["up_target"] = None
+            nav.open_documents(ident)
     with c2:
+        if theme.button("Poser une question", full=True):
+            st.switch_page("pages/2_Questions.py")
+    with c3:
         if theme.button("Analyser un autre document", full=True):
-            reinitialiser()
+            reinitialiser(clear_target=True)
             st.rerun()
 
 # ---------------------------------------------------------------------------
@@ -401,7 +432,8 @@ elif st.session_state["up_step"] == 3:
 # ---------------------------------------------------------------------------
 theme.section("Classifications confirmées", "cette session")
 if st.session_state["up_historique"]:
-    theme.dataframe(st.session_state["up_historique"], hide_index=True)
+    theme.dataframe([{key: value for key, value in row.items() if not key.startswith("_")}
+                     for row in st.session_state["up_historique"]], hide_index=True)
 else:
     theme.html(
         '<div class="dc-empty">Aucune classification confirmée pour le moment.</div>'

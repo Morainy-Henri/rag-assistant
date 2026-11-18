@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import quote, unquote
 
 import requests
 
@@ -81,7 +82,7 @@ def _error_from_response(response: requests.Response) -> str:
     return f"Erreur HTTP {response.status_code} de l'API."
 
 
-def _request(method: str, path: str, timeout: float, **kwargs: Any) -> Any:
+def _request(method: str, path: str, timeout: float, *, json_response: bool = True, **kwargs: Any) -> Any:
     url = API_URL + path
     try:
         response = requests.request(method, url, timeout=timeout, **kwargs)
@@ -96,6 +97,8 @@ def _request(method: str, path: str, timeout: float, **kwargs: Any) -> Any:
 
     if response.status_code >= 400:
         raise ApiError(_error_from_response(response), response.status_code)
+    if not json_response:
+        return response
     try:
         return response.json()
     except ValueError as exc:
@@ -116,7 +119,7 @@ def categories() -> dict[str, Any]:
 
 
 def documents(category: str | None = None) -> list[dict[str, Any]]:
-    """GET /api/documents — liste des documents confirmés (filename, categorie, chunks_count…)."""
+    """GET /api/documents — documents réellement indexés et dédoublonnés (identité, nom, catégorie…)."""
     params = {"category": category} if category else None
     return _request("GET", "/api/documents", TIMEOUT_LECTURE, params=params)
 
@@ -174,3 +177,34 @@ def query(
     if source_file:
         body["source_file"] = source_file
     return _request("POST", "/api/query", TIMEOUT_QUERY, json=body)
+
+
+# Gestion persistante ; les identifiants opaques ne sont jamais des chemins locaux.
+def document(document_id: str, offset: int = 0, limit: int = 5) -> dict[str, Any]:
+    return _request("GET", f"/api/documents/{quote(document_id, safe='')}", TIMEOUT_LECTURE,
+                    params={"offset": offset, "limit": limit})
+
+
+def update_document(document_id: str, display_name: str, categorie: str, revision: str) -> dict[str, Any]:
+    return _request("PATCH", f"/api/documents/{quote(document_id, safe='')}", TIMEOUT_CONFIRM,
+                    json={"display_name": display_name, "categorie": categorie, "revision": revision})
+
+
+def replace_document(document_id: str, file_id: str, categorie: str, revision: str) -> dict[str, Any]:
+    return _request("PUT", f"/api/documents/{quote(document_id, safe='')}/content", TIMEOUT_CONFIRM,
+                    json={"file_id": file_id, "categorie": categorie, "revision": revision})
+
+
+def delete_document(document_id: str, revision: str) -> dict[str, Any]:
+    return _request("DELETE", f"/api/documents/{quote(document_id, safe='')}", TIMEOUT_CONFIRM,
+                    params={"revision": revision})
+
+
+def download_document(document_id: str, original: bool = True) -> dict[str, Any]:
+    response = _request("GET", f"/api/documents/{quote(document_id, safe='')}/download", TIMEOUT_LECTURE,
+                        json_response=False, params={"format": "original" if original else "text"})
+    disposition = response.headers.get("Content-Disposition", "")
+    prefix = "filename*=UTF-8''"
+    name = unquote(disposition.split(prefix, 1)[1]) if prefix in disposition else "document"
+    return {"content": response.content, "filename": name,
+            "mime": response.headers.get("Content-Type", "application/octet-stream")}

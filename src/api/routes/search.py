@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from src.categories import CATEGORY_LABELS as CATEGORIES, normalize_category
+from src.api.routes.documents import DocumentInfo as IndexedDocument
 from src.rag.retriever import SearchUnavailableError, get_retriever
 
 router = APIRouter(prefix="/api/search", tags=["Recherche"])
@@ -22,13 +23,9 @@ class SearchRequest(BaseModel):
     n_results: int = Field(default=5, ge=1, le=20)
 
 
-class IndexedDocument(BaseModel):
-    filename: str
-    categorie: str
-    chunks_count: int
-
-
 class SearchHit(BaseModel):
+    document_id: str
+    display_name: str
     fichier: str
     categorie: str
     extrait: str
@@ -94,6 +91,8 @@ def semantic_search(request: SearchRequest) -> SearchResponse:
             source_file=request.source_file,
         )
         hits = [SearchHit(
+            document_id=chunk["document_id"],
+            display_name=chunk["display_name"],
             fichier=chunk["source"],
             categorie=chunk["categorie"],
             extrait=chunk["text"],

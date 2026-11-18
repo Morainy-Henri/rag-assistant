@@ -83,8 +83,8 @@ En cas de panne de ChromaDB, du modèle d'embedding ou d'Ollama, `/api/query` re
 
 ### Vérifier depuis l'interface
 
-1. Après récupération des changements, redémarrer l'API et Streamlit (`start.bat` sous Windows si utilisé). Aucun nouveau paquet ni aucune réindexation ne sont nécessaires pour cette étape si le projet fonctionnait déjà.
-2. Vérifier qu'Ollama et `llama3.2` sont disponibles. Ouvrir **Questions**, cliquer sur **Réinitialiser**, puis choisir **Par fichier → `02_guide_bourses.txt`**, avec 4 sources.
+1. Après récupération des changements, redémarrer l'API et Streamlit (`start.bat` sous Windows si utilisé). Après un pull, mettre les dépendances à jour avec `python -m pip install -r requirements.txt` (dont `filelock`). Aucune réindexation globale n'est nécessaire si l'index fonctionnait déjà.
+2. Vérifier qu'Ollama et `llama3.2` sont disponibles. Ouvrir **Questions**, cliquer sur **Réinitialiser**, puis choisir **Par fichier → `02_guide_bourses.pdf`**, avec 4 sources.
 3. Poser les questions suivantes et vérifier aussi les extraits dans **Sources** :
 
 | Cas | Question | À vérifier |
@@ -134,13 +134,13 @@ Lancement manuel de l'interface, depuis la racine avec l'environnement virtuel a
 python -m streamlit run interface/app.py --server.address 0.0.0.0 --server.port 8501 --browser.gatherUsageStats false
 ```
 
-Ouvrir `http://localhost:8501` et actualiser la page du navigateur. L'accueil et la sidebar doivent afficher **`v1.2 · Validation documentaire`**. Si ce repère manque, vérifier la branche, le dossier lancé et l'ancienne console encore ouverte.
+Ouvrir `http://localhost:8501` et actualiser la page du navigateur. L'accueil et la sidebar doivent afficher **`v1.3 · Gestion documentaire`**. Si ce repère manque, vérifier la branche, le dossier lancé et l'ancienne console encore ouverte.
 
 ### Essayer depuis l'interface
 
-1. Vérifier le repère de version ci-dessus. Pas de nouvelle dépendance ni de réindexation si l'index et le modèle d'embedding fonctionnaient déjà.
+1. Vérifier le repère de version ci-dessus. Mettre les dépendances à jour avec `python -m pip install -r requirements.txt` (dont le verrou local `filelock`). Pas de réindexation si l'index fonctionnait déjà.
 2. Sur l'accueil, cliquer sur **Ouvrir la recherche sémantique** (ou sur **Recherche sémantique** dans la sidebar), saisir par exemple « une aide financière pour poursuivre mes études », puis **Rechercher** (ou Entrée).
-3. Vérifier les sources et sections, puis limiter la recherche à `02_guide_bourses.txt` et à sa catégorie. Des filtres incompatibles doivent donner un résultat vide, pas une panne.
+3. Vérifier les sources et sections, puis limiter la recherche à **02_guide_bourses.pdf** (référence interne `02_guide_bourses.txt`) et à sa catégorie. Des filtres incompatibles doivent donner un résultat vide, pas une panne.
 4. Après confirmation et indexation réussie d'un nouveau document dans **Upload**, revenir sur cette page et cliquer sur **Actualiser l'index** : il doit apparaître dans le filtre. Relancer la recherche pour l'inclure dans les résultats.
 5. Arrêter Ollama et refaire une recherche sur les documents déjà indexés : cette page doit continuer à fonctionner. Seuls ChromaDB et le modèle d'embedding sont nécessaires.
 6. Fermer puis rouvrir la sidebar et vérifier l'accès au menu sur une fenêtre étroite.
@@ -163,7 +163,7 @@ Les cinq familles sont définies par la **fonction principale** du document, pas
 
 Dans **Upload → Proposition**, l'aide **Distinguer les cinq catégories** détaille ces limites. Le prompt applique les mêmes règles de départage et ne force pas une catégorie si le contenu reste ambigu.
 
-**Compatibilité : aucune réindexation nécessaire.** Le registre et les métadonnées historiques sont normalisés en lecture ; un filtre recherche ensemble l'ancien et le nouveau nom. Les nouveaux documents utilisent le nouveau libellé. Les anciens noms restent acceptés par l'API. Le contenu et les vecteurs des documents existants ne sont pas supprimés ni recalculés pour ce renommage.
+**Compatibilité : aucune réindexation nécessaire.** Les métadonnées historiques sont normalisées en lecture ; les filtres acceptent l'ancien comme le nouveau nom. Les nouveaux documents utilisent le nouveau libellé. Les anciens noms restent acceptés par l'API. Le contenu et les vecteurs des documents existants ne sont pas supprimés ni recalculés pour ce renommage.
 
 ## Domaine administratif universitaire et choix humain
 
@@ -184,4 +184,24 @@ Après **indexation réussie**, ce document est utilisable dans **Recherche sém
 
 Les anciens scripts de test, jeux de stress, résultats et lanceurs de vérification ont été retirés. Un seul [parcours d'essai via l'interface](docs/essais_interface.md) regroupe les vérifications visibles : catégories, hors domaine, validation manuelle, recherche, questions, reprise après panne et navigation.
 
-La gestion globale des fichiers en CRUD, les doublons et le reste de la refonte UI restent des chantiers séparés ; ils ne font pas partie de cette livraison.
+## Gestion des documents — CRUD connecté au backend
+
+Accès direct **Gérer les documents** sur l'accueil ou **Gestion des documents** dans la sidebar (`v1.3`). Cette page utilise la vraie API et le même catalogue que la recherche, les questions et le tableau de bord.
+
+- **Ajouter** : ouvre le dépôt, l'analyse de domaine et la validation existants. Rien n'est utilisé avant indexation réussie. Une première confirmation peut initialiser une collection ChromaDB absente ; pour importer le corpus fourni, utiliser `python src/ingestion/ingest.py`.
+- **Consulter** : filtrer par nom / catégorie, sélectionner une fiche, lire tous ses passages par pages de cinq et télécharger l'original ou le texte indexé. Un original absent n'est pas reconstitué artificiellement.
+- **Modifier** : changer le nom d'affichage et la catégorie ; celle-ci est mise à jour dans tous les passages, sans LLM ni recalcul des vecteurs. L'identifiant du document reste stable.
+- **Remplacer le fichier** : analyser et valider une nouvelle version, puis la réindexer. Le document conserve son identifiant ; son nom personnalisé est conservé. Si le texte est identique, les vecteurs sont réutilisés, mais le nouveau fichier devient bien l'original téléchargeable. Un échec de préparation / indexation ne remplace pas silencieusement l'ancienne version.
+- **Supprimer** : confirmation explicite avant retrait de toutes les copies regroupées, des vecteurs, des entrées du registre, des originaux et textes préparés gérés par l'application. Les chunks préparés correspondants sont aussi retirés pour ne pas réintroduire ces sources au prochain lancement de l'ingestion. Les fichiers encore référencés par une autre fiche sont conservés ; un homonyme seul n'est jamais effacé à sa place.
+
+**Uniquement les documents indexés.** Le catalogue se construit depuis les passages réellement présents dans ChromaDB, pas depuis le nombre annoncé dans le registre. Les uploads en attente et les confirmations en échec ne gonflent plus les listes, filtres et compteurs. Un index indisponible est signalé, pas remplacé par un catalogue fictif.
+
+**Une fiche par contenu.** Les copies historiques vérifiables et les réimports identiques sont regroupés par empreintes de fichier, de texte normalisé ou de passages. Les identifiants techniques ne créent pas de lignes supplémentaires. Un réimport identique applique la catégorie validée au document existant, sans ajouter de vecteurs. Deux documents de même nom mais de contenus différents restent distincts : le nom seul n'est jamais une preuve de doublon. Si un original ancien manque et que ses passages diffèrent, le regroupement n'est pas deviné.
+
+La recherche utilise une source canonique par groupe ; les anciennes sources regroupées restent acceptées comme filtres. Les noms d'affichage sont visibles dans l'interface ; `filename` / `source_file` restent des références internes. Une suppression ou un remplacement rend les anciennes sources retirées introuvables pour les nouvelles requêtes. Les anciens messages de conversation ne sont pas effacés.
+
+Les modifications sont sérialisées par verrou local ; un formulaire obsolète est refusé avec `409`, au lieu d'écraser une modification concurrente. Les erreurs récupérables pendant une écriture déclenchent une compensation des vecteurs, JSON et fichiers concernés. Éviter un arrêt brutal du serveur pendant une mutation.
+
+**Attention : suppression définitive.** Faire les essais avec un fichier dédié et sauvegarder le dossier `data/` complet, application arrêtée, avant les opérations destructrices. Les documents du corpus initial sont eux aussi modifiables/supprimables ; ces opérations changent alors les fichiers locaux versionnés dans `data/`. Ne pas faire de `git restore data` ni de régénération du corpus si ces changements doivent être conservés. Le CRUD est prévu pour un usage local de confiance, sans gestion de comptes ni contrôle d'accès ajouté dans cette livraison.
+
+Voir le [parcours CRUD dans l'interface](docs/essais_interface.md#6-gestion-des-documents--crud) et le [contrat des routes](docs/api_contract.md#gestion-des-documents--crud). La refonte visuelle générale et d'autres fonctions hors CRUD ne sont pas incluses.

@@ -361,3 +361,7 @@ code {
   border-left: 2px solid var(--border); padding-left: .9rem;
   overflow-wrap: anywhere; margin: 0 0 .6rem;
 }
+
+/* Gestion documentaire : les titres et le contenu uploadé restent dans la largeur mobile. */
+.dc-document-title { overflow-wrap: anywhere; font-size: 1.25rem; letter-spacing: -.02em; }
+.dc-search-excerpt { overflow-wrap: anywhere; }

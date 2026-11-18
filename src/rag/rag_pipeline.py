@@ -189,6 +189,8 @@ class RAGPipeline:
             if key not in seen:
                 sources.append({
                     "fichier": chunk["source"],
+                    "display_name": chunk.get("display_name", chunk["source"]),
+                    "document_id": chunk.get("document_id", ""),
                     "categorie": chunk["categorie"],
                     "extrait": chunk["text"],
                 })

@@ -13,9 +13,9 @@ git switch arena/a5ee285c-rag-assistant
 git pull --ff-only origin arena/a5ee285c-rag-assistant
 ```
 
-Arrêter les anciennes consoles API et Streamlit, puis exécuter `start.bat` sous Windows. Si l'API est gérée séparément, la redémarrer puis lancer `lancer_ui.bat`. Ouvrir `http://localhost:8501` et actualiser le navigateur.
+Avec le bon environnement Python activé, exécuter `python -m pip install -r requirements.txt` pour inclure le verrou local `filelock`. Arrêter les anciennes consoles API et Streamlit, puis exécuter `start.bat` sous Windows. Si l'API est gérée séparément, la redémarrer puis lancer `lancer_ui.bat`. Ouvrir `http://localhost:8501` et actualiser le navigateur.
 
-**Repère attendu : `v1.2 · Validation documentaire`**, sur l'accueil et dans la sidebar. Aucun nouveau paquet n'est nécessaire si le projet fonctionnait déjà. Les anciens noms de catégories sont reconnus ; ne pas reconstruire l'index pour les renommer.
+**Repère attendu : `v1.3 · Gestion documentaire`**, sur l'accueil et dans la sidebar. Les anciens noms de catégories sont reconnus ; ne pas reconstruire l'index pour les renommer.
 
 Le modèle Ollama `llama3.2` est nécessaire pour les estimations et les réponses rédigées. ChromaDB et le modèle d'embedding local sont nécessaires pour indexer et rechercher. Si l'index n'existe pas encore, voir le README ; ne pas utiliser `--rebuild` sur des uploads à conserver.
 
@@ -73,6 +73,23 @@ Le registre conserve le signalement initial et la validation manuelle. Le domain
 - **API arrêtée / index vide** : la page de recherche reste visible, avec formulaire inactif et message explicite. Après rétablissement, **Actualiser l'index** réactive le formulaire.
 - **Navigation** : fermer et rouvrir la sidebar, sur grand écran puis fenêtre étroite ; aucune page ne doit devenir inaccessible.
 
-## 6. Retour utile
+## 6. Gestion des documents — CRUD
+
+Faire ce parcours avec **un fichier d'essai dédié**, pas un document important du corpus. Avant une suppression réelle, sauvegarder `data/` complet, API arrêtée. La suppression des originaux est définitive et concerne aussi les documents du corpus initial si vous les sélectionnez.
+
+1. **Accès / liste réelle** : depuis l'accueil cliquer sur **Gérer les documents**, ou utiliser la sidebar **Gestion des documents**. Comparer le nombre avec **Tableau de bord** et les filtres de recherche. Un upload non confirmé ou en échec ne doit pas apparaître. Une ancienne copie vérifiable, différant seulement par un identifiant, doit être regroupée dans une seule fiche.
+2. **Ajout** : cliquer sur **Ajouter un document**, déposer un TXT de plus de 50 caractères avec une information facilement vérifiable (ex. une durée de 17 jours), confirmer sa catégorie puis attendre l'indexation réussie. Cliquer sur **Gérer ce document** : sa fiche doit être sélectionnée, sans redémarrer l'API.
+3. **Consultation / téléchargement** : lire les passages ; si le document est long, utiliser **Passages suivants / précédents**. Cliquer sur **Préparer le fichier original**, puis **Enregistrer le fichier** ; comparer avec le fichier déposé. **Préparer le texte indexé** télécharge les passages utilisés par le moteur. Si l'original manque, seul ce dernier reste proposé, avec un message explicite.
+4. **Nom et catégorie** : choisir **Modifier**, changer **Nom d'affichage** et **Nouvelle catégorie**, puis **Enregistrer les modifications**. Revenir sur la fiche : le nom ne doit pas faire changer de document sélectionné. Vérifier les nouveaux nom et catégorie dans la recherche, les questions et le tableau de bord ; l'ancien filtre catégorie ne doit plus retrouver ce document.
+5. **Remplacement** : depuis **Modifier → Remplacer le fichier**, déposer une nouvelle version (par exemple 42 jours au lieu de 17), lire l'analyse puis valider sa catégorie. L'ancienne version doit rester utilisée avant cette validation. Après réussite, **Gérer ce document** doit montrer les nouveaux passages ; une nouvelle recherche / question sur cette fiche doit utiliser 42 jours, pas l'ancienne version. Le nom personnalisé et l'identifiant de la fiche sont conservés. Si vous remplacez le fichier par une copie de même texte, vérifier aussi que le téléchargement restitue bien ce nouvel original ; les vecteurs sont alors réutilisés. Une alerte hors domaine reste informative et ne bloque pas votre validation.
+6. **Échec de remplacement** : si les embeddings / ChromaDB sont indisponibles, le remplacement doit échouer explicitement sans annoncer la nouvelle version comme utilisable. Rétablir le moteur puis réessayer. L'ancienne fiche, ses passages et son original doivent rester conservés lors d'une erreur récupérable.
+7. **Réimport identique** : ajouter le même contenu sous un autre nom. Après validation, un message doit annoncer qu'il existe déjà ; le nombre de fiches et de passages ne doit pas augmenter. La catégorie que vous validez est appliquée au document existant. Deux contenus réellement différents portant le même nom restent distincts.
+8. **Concurrence** : ouvrir la même fiche dans deux fenêtres. Enregistrer un changement dans la première, puis tenter un changement depuis l'ancienne fiche de la seconde. Celle-ci doit demander **Recharger la fiche**, ou l'API refuser l'ancienne révision, sans écraser la première modification.
+9. **Suppression** : sélectionner le fichier d'essai, choisir **Supprimer**. Le bouton **Supprimer définitivement** doit rester inactif sans la case de confirmation. Après confirmation et suppression, vérifier son absence de la gestion, des filtres, du tableau de bord et des nouvelles recherches / questions. Les anciennes réponses de conversation restent historiques.
+10. **Persistance / disponibilité** : redémarrer API et interface, vérifier que les modifications sont conservées et que le document supprimé ne réapparaît pas. En cas de panne de l'index, la gestion doit afficher une erreur et **Actualiser**, pas une liste reconstruite à partir du registre. Vérifier aussi la page dans une fenêtre étroite et la fermeture/réouverture de la sidebar.
+
+Un index existant mais vide affiche **Aucun document indexé pour le moment**, avec **Ajouter un document** toujours accessible. Un index absent/inaccessible est une erreur distincte. Ne pas lancer `--rebuild` pour « actualiser » le CRUD ; les modifications sont déjà persistées. Les reconstructions qui effaceraient des uploads ou remplacements sont refusées par l'outil d'ingestion.
+
+## 7. Retour utile
 
 Pour chaque anomalie, noter le repère de version, la page, les actions, le message affiché et le fichier concerné. Joindre une capture sans données sensibles. Pour une mauvaise réponse, comparer aussi les sources ; ne pas confondre une erreur du moteur avec une information absente du document.

@@ -17,6 +17,7 @@ from config import APP_NAME, APP_VERSION
 
 NAV = [
     ("accueil", "Accueil", "home", "app.py"),
+    ("documents", "Gestion des documents", "folder_open", "pages/5_Documents.py"),
     ("upload", "Upload", "upload_file", "pages/1_Upload.py"),
     ("search", "Recherche sémantique", "search", "pages/4_Recherche_semantique.py"),
     ("questions", "Questions", "forum", "pages/2_Questions.py"),
@@ -80,6 +81,7 @@ def setup(page_key: str, page_title: str, page_icon: str = "◼") -> tuple[dict 
             ("Modèle", health.get("modele_llm", "—") if health else "—"),
             ("Moteur", "Ollama (local)"),
             ("Base", "ChromaDB (local)"),
+            ("Index", "Accessible" if health and health.get("index_disponible", True) else "Indisponible"),
             ("Mode", mode),
         ]
         theme.sidebar_system(
@@ -88,3 +90,25 @@ def setup(page_key: str, page_title: str, page_icon: str = "◼") -> tuple[dict 
             "Fonctionne sans connexion internet.",
         )
     return health, erreur
+
+
+def documents_changed() -> None:
+    """Ne pas laisser un résultat ou un téléchargement d'une ancienne version affiché."""
+    api_state.clear()
+    st.session_state["semantic_result"] = None
+    st.session_state["semantic_error"] = None
+    st.session_state.pop("document_download", None)
+    st.session_state.pop("documents_open", None)
+
+
+def start_upload(replacement: dict | None = None) -> None:
+    st.session_state.update({"up_step": 0, "up_result": None, "up_done": None,
+                             "up_changer": False, "up_target": replacement,
+                             "up_nonce": st.session_state.get("up_nonce", 0) + 1})
+    st.session_state.pop("extrait", None)
+    st.switch_page("pages/1_Upload.py")
+
+
+def open_documents(document_id: str | None = None) -> None:
+    st.session_state["documents_focus"] = document_id
+    st.switch_page("pages/5_Documents.py")
