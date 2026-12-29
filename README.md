@@ -16,6 +16,12 @@ Assistant de questions-réponses sur un corpus de documents institutionnels, con
 - FastAPI + Streamlit
 - Python 3.11 ou supérieur
 
+## Déploiement Hugging Face Spaces
+
+Le déploiement démo (un conteneur Docker : Ollama + API + interface) est prêt
+dans `hf-space/` — procédure complète et livrables dans `docs/LIVRAISON.md`,
+schéma d'architecture dans `docs/architecture_pipeline.png`.
+
 ## Structure
 
 ```text
