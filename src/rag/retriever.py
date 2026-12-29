@@ -14,6 +14,7 @@ from typing import Any
 from src.categories import normalize_category
 from src.document_store import DocumentError, get_document_store
 from src.ingestion.ingest import CHROMA_PATH, COLLECTION_NAME, EMBEDDING_MODEL
+from src.rag import hybrid
 
 
 class SearchUnavailableError(RuntimeError):
@@ -94,12 +95,22 @@ class DocumentRetriever:
         n_results: int = 4,
         category: str | None = None,
         source_file: str | None = None,
+        *,
+        hybrid: bool = False,
+        min_similarity: float = 0.0,
     ) -> list[dict[str, Any]]:
         """Interroge seulement la source canonique de chaque contenu indexé.
 
         Les anciens noms de sources restent acceptés comme filtres d'un groupe.
         Le calcul du vecteur est hors verrou ; le périmètre est relu ensuite pour
         ne pas rechercher une version supprimée ou remplacée pendant ce calcul.
+
+        min_similarity écarte les extraits trop éloignés de la question (seule
+        la similarité cosinus est filtrable) ; on garde une marge de candidats
+        pour retrouver les meilleurs après filtrage. hybrid=True ajoute le
+        classement lexical BM25 : les extraits à termes exacts (montants,
+        numéros d'article) remontent même quand le modèle vectoriel les voit
+        loin. Les extraits venus du seul BM25 n'ont pas de similarité cosinus.
         """
         store = get_document_store()
         category = normalize_category(category) if category else None
@@ -120,10 +131,13 @@ class DocumentRetriever:
                 selected = select(documents)
                 if not selected:
                     return []
+                total_rows = sum(len(doc.rows) for doc in selected)
+                # Assez de candidats pour filtrer puis fusionner sans perte.
+                candidate_k = max(n_results, 12) if (hybrid or min_similarity > 0) else n_results
                 names = [doc.filename for doc in selected]
                 where = {"source": {"$in": names}} if len(names) > 1 else {"source": names[0]}
                 results = collection.query(
-                    query_embeddings=[embedding], n_results=min(n_results, sum(len(doc.rows) for doc in selected)),
+                    query_embeddings=[embedding], n_results=min(candidate_k, total_rows),
                     where=where, include=["documents", "metadatas", "distances"],
                 )
                 mapping = {doc.filename: doc for doc in selected}
@@ -147,6 +161,7 @@ class DocumentRetriever:
                         "distance": distance, "similarite": round(similarity, 4) if similarity is not None else None,
                         "chunk_index": int(metadata.get("chunk_index", 0)),
                         "section": str(metadata.get("section") or ""),
+                        "page": metadata.get("page"), "page_end": metadata.get("page_end"),
                     })
                 chunks.sort(key=lambda chunk: chunk["distance"] if chunk["distance"] is not None else math.inf)
                 seen, unique = set(), []
@@ -155,9 +170,53 @@ class DocumentRetriever:
                     if key not in seen:
                         unique.append(chunk)
                         seen.add(key)
-                return unique
+                chunks = unique
+                if min_similarity > 0:
+                    # Un extrait sans similarité mesurable (espace non cosinus)
+                    # n'est pas filtré : le seuil ne s'applique qu'au cosinus.
+                    chunks = [chunk for chunk in chunks
+                              if chunk["similarite"] is None or chunk["similarite"] >= min_similarity]
+                if hybrid:
+                    chunks = self._fuse_with_bm25(chunks, selected, question, n_results)
+                return chunks[:n_results]
         except DocumentError as exc:
             raise SearchUnavailableError(str(exc)) from exc
+
+    @staticmethod
+    def _chunk_from_row(doc, row: dict[str, Any]) -> dict[str, Any]:
+        """Extrait venant du seul classement lexical : pas de distance cosinus."""
+        metadata = row["metadata"] or {}
+        return {
+            "text": row["document"], "source": doc.filename, "document_id": doc.id,
+            "display_name": doc.info["display_name"], "categorie": doc.info["categorie"],
+            "distance": None, "similarite": None,
+            "chunk_index": int(metadata.get("chunk_index", 0)),
+            "section": str(metadata.get("section") or ""),
+            "page": metadata.get("page"), "page_end": metadata.get("page_end"),
+        }
+
+    def _fuse_with_bm25(self, vector_chunks: list[dict[str, Any]],
+                        selected: list, question: str, n_results: int) -> list[dict[str, Any]]:
+        """Classement hybride : RRF entre l'ordre vectoriel et l'ordre BM25."""
+        rows = [(doc, row) for doc in selected for row in doc.rows]
+        if not rows:
+            return list(vector_chunks)
+        index = hybrid.BM25Index(hybrid.tokenize(row["document"]) for _doc, row in rows)
+        query_tokens = hybrid.tokenize(question)
+        lexical_ranked = index.search(query_tokens, limit=max(n_results * 3, 12))
+        if not lexical_ranked:
+            return list(vector_chunks)
+        lexical_chunks = []
+        for row_index, _score in lexical_ranked:
+            doc, row = rows[row_index]
+            lexical_chunks.append(self._chunk_from_row(doc, row))
+
+        def key_of(chunk: dict[str, Any]) -> tuple[str, int]:
+            return (chunk["source"], chunk["chunk_index"])
+
+        fused = hybrid.reciprocal_rank_fusion(
+            [vector_chunks, lexical_chunks], key=key_of, weights=[1.0, 1.0])
+        return fused
 
 
 @lru_cache(maxsize=1)

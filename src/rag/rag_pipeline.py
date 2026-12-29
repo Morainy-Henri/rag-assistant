@@ -3,6 +3,7 @@ import time
 from langchain_ollama import ChatOllama
 
 from src.rag.retriever import get_retriever
+from src.rag import settings
 
 LLM_MODEL = "llama3.2"
 
@@ -30,7 +31,10 @@ FIABILITÉ ET SOURCES :
   coordonnées et décisions doivent être étayés par les extraits. Ne les complète
   pas de mémoire et n'invente aucune information manquante.
 - Cite le nom exact du fichier près de chaque fait documentaire sous la forme
-  [Source : nom_du_fichier]. Ne cite pas un passage sans rapport avec ce fait.
+  [Source : nom_du_fichier], et si l'extrait indique une page, sous la forme
+  [Source : nom_du_fichier, p. X] (ou p. X-Y pour une plage). Ne cite jamais un
+  numéro de page qui n'est pas dans l'en-tête de l'extrait. Ne cite pas un
+  passage sans rapport avec ce fait.
 - Signale les contradictions utiles à la réponse, avec leurs sources, sans
   choisir arbitrairement une version.
 - Si aucun extrait n'apporte d'élément pertinent, dis que les extraits consultés
@@ -91,25 +95,45 @@ class RAGPipeline:
         print(f"  ✅ LLM chargé ({LLM_MODEL})")
         print("🚀 Pipeline RAG prêt !\n")
     
-    def search(self, question, n_results=4, category=None, source_file=None):
+    def search(self, question, n_results=4, category=None, source_file=None,
+               hybrid=None, min_similarity=None):
         """
-        Recherche sémantique dans ChromaDB avec filtres optionnels.
-        
+        Recherche dans ChromaDB avec filtres optionnels.
+
         Args:
             question: La question de l'utilisateur
             n_results: Nombre de chunks à récupérer
             category: Filtre par catégorie (ex: "Textes réglementaires")
             source_file: Filtre par fichier (ex: "01_reglement.txt")
-        
+            hybrid: Recherche hybride (BM25 + vecteurs) ; None = réglage par défaut
+            min_similarity: Seuil de similarité cosinus ; None = réglage par défaut
+
         Returns:
             list of dict: Les chunks trouvés avec métadonnées
         """
+        if hybrid is None:
+            hybrid = settings.HYBRID_DEFAULT
+        if min_similarity is None:
+            min_similarity = settings.MIN_SIMILARITY
         return self.retriever.search(
             question=question,
             n_results=n_results,
             category=category,
             source_file=source_file,
+            hybrid=hybrid,
+            min_similarity=min_similarity,
         )
+
+    @staticmethod
+    def _page_label(chunk) -> str:
+        """« p. 3 » ou « p. 3-4 » si l'index connait la page, sinon rien."""
+        page = chunk.get("page")
+        if not page:
+            return ""
+        page_end = chunk.get("page_end") or page
+        if page_end != page:
+            return f" | Pages : {page}-{page_end}"
+        return f" | Page : {page}"
     
     def generate_response(self, question, chunks):
         """
@@ -131,7 +155,8 @@ class RAGPipeline:
         for chunk in usable_chunks:
             section = f" | Section : {chunk['section']}" if chunk.get("section") else ""
             context_parts.append(
-                f"[Source : {chunk['source']} | Catégorie : {chunk['categorie']}{section}]\n"
+                f"[Source : {chunk['source']} | Catégorie : {chunk['categorie']}"
+                f"{section}{self._page_label(chunk)}]\n"
                 f"{chunk['text']}"
             )
         context = "\n\n---\n\n".join(context_parts)
@@ -148,16 +173,19 @@ class RAGPipeline:
             raise RuntimeError("Le modèle local a renvoyé une réponse vide.")
         return answer
     
-    def query(self, question, n_results=4, category=None, source_file=None):
+    def query(self, question, n_results=4, category=None, source_file=None,
+              hybrid=None, min_similarity=None):
         """
         Méthode principale : recherche + génération en une seule étape.
-        
+
         Args:
             question: La question de l'utilisateur
             n_results: Nombre de sources à utiliser
             category: Filtre par catégorie (optionnel)
             source_file: Filtre par fichier (optionnel)
-        
+            hybrid: Recherche hybride (BM25 + vecteurs) ; None = réglage défaut
+            min_similarity: Seuil de similarité ; None = réglage défaut
+
         Returns:
             dict: {
                 "question": str,
@@ -165,22 +193,32 @@ class RAGPipeline:
                 "sources": list,
                 "filtre": str,
                 "temps_ms": float,
-                "nb_chunks_trouves": int
+                "nb_chunks_trouves": int,
+                "nb_chunks_utilises": int,
+                "mode_recherche": str,
+                "seuil_similarite": float
             }
         """
         start_time = time.time()
-        
-        # 1. Recherche
+
+        if hybrid is None:
+            hybrid = settings.HYBRID_DEFAULT
+        if min_similarity is None:
+            min_similarity = settings.MIN_SIMILARITY
+
+        # 1. Recherche (le seuil de similarité est appliqué par le récupérateur)
         chunks = self.search(
             question=question,
             n_results=n_results,
             category=category,
-            source_file=source_file
+            source_file=source_file,
+            hybrid=hybrid,
+            min_similarity=min_similarity,
         )
-        
+
         # 2. Génération
         reponse = self.generate_response(question, chunks)
-        
+
         # 3. Formater les sources (dédoublonnées)
         sources = []
         seen = set()
@@ -193,11 +231,14 @@ class RAGPipeline:
                     "document_id": chunk.get("document_id", ""),
                     "categorie": chunk["categorie"],
                     "extrait": chunk["text"],
+                    "page": chunk.get("page"),
+                    "page_end": chunk.get("page_end"),
+                    "similarite": chunk.get("similarite"),
                 })
                 seen.add(key)
-        
+
         elapsed = (time.time() - start_time) * 1000
-        
+
         # Décrire le filtre actif
         if category and source_file:
             filtre = f"catégorie={category} + fichier={source_file}"
@@ -207,12 +248,15 @@ class RAGPipeline:
             filtre = f"fichier={source_file}"
         else:
             filtre = "aucun (tous les documents)"
-        
+
         return {
             "question": question,
             "reponse": reponse,
             "sources": sources,
             "filtre": filtre,
             "temps_ms": round(elapsed, 1),
-            "nb_chunks_trouves": len(chunks)
+            "nb_chunks_trouves": len(chunks),
+            "nb_chunks_utilises": sum(1 for chunk in chunks if chunk.get("text", "").strip()),
+            "mode_recherche": "hybride" if hybrid else "sémantique",
+            "seuil_similarite": min_similarity,
         }

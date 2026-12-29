@@ -90,6 +90,15 @@ Faire ce parcours avec **un fichier d'essai dédié**, pas un document important
 
 Un index existant mais vide affiche **Aucun document indexé pour le moment**, avec **Ajouter un document** toujours accessible. Un index absent/inaccessible est une erreur distincte. Ne pas lancer `--rebuild` pour « actualiser » le CRUD ; les modifications sont déjà persistées. Les reconstructions qui effaceraient des uploads ou remplacements sont refusées par l'outil d'ingestion.
 
-## 7. Retour utile
+## 7. Questions : recherche hybride, seuil et pages
+
+Repère attendu : la bascule **Recherche hybride (mots-clés + sens)** sous les filtres de **Questions**, activée par défaut.
+
+1. **Pages citées** : poser « Comment se déroule l'inscription ? » sans filtre. Dans **Sources**, les extraits issus des documents PDF du corpus montrent « p. X » (ou « p. X-Y ») à côté de la catégorie ; la réponse cite les fichiers, avec la page quand l'index la connait. Les sources sans page (TXT simples, anciens index) restent valides sans mention de page.
+2. **Recherche hybride** : poser une question à termes exacts, par exemple « Quel est le montant mensuel de la bourse sociale pour un master ? ». Vérifier que les sources contiennent le montant exact (120 000 Ar dans le guide des bourses). Désactiver la bascule et reposer la même question : les réponses restent recevables, mais l'ordre des sources peut changer ; aucune erreur ne doit apparaître dans les deux modes.
+3. **Seuil de similarité** : poser volontairement une question sans rapport (« recette de,riz » ou une phrase hors domaine). Si aucun extrait ne dépasse le seuil, la réponse invite à reformuler ou élargir les filtres, sans prétendre avoir vérifié toute la base ; c'est un comportement attendu, pas une panne. Le réglage fin se fait via `min_similarity` dans `/api/query` ou `RAG_MIN_SIMILARITY` au lancement de l'API.
+4. **Latence et cohérence** : comparer la latence affichée dans les deux modes sur la même machine ; le mode hybride ajoute le classement lexical, sans appel réseau supplémentaire. `Extraits utilisés` peut être inférieur à `Sources affichées` quand le seuil écarte des extraits.
+
+## 8. Retour utile
 
 Pour chaque anomalie, noter le repère de version, la page, les actions, le message affiché et le fichier concerné. Joindre une capture sans données sensibles. Pour une mauvaise réponse, comparer aussi les sources ; ne pas confondre une erreur du moteur avec une information absente du document.

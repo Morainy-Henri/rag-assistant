@@ -96,6 +96,16 @@ with f4:
         st.session_state["chat"] = [dict(MESSAGE_ACCUEIL)]
         st.rerun()
 
+opts_col, _ = st.columns([1.3, 2], gap="small")
+with opts_col:
+    hybride = st.toggle(
+        "Recherche hybride (mots-clés + sens)",
+        value=True,
+        help="Combine le classement lexical (BM25) et la similarité vectorielle : "
+             "utile pour les montants, numéros d'article et dates exactes. "
+             "Désactivée, la recherche reste purement sémantique.",
+    )
+
 theme.html(
     f'<div style="display:flex;align-items:center;gap:.45rem;font-size:.78rem;color:{theme.MUTED};'
     f'margin:.15rem 0 .3rem 0">{theme.icon("search", 14, theme.MUTED)}'
@@ -124,14 +134,23 @@ def afficher_message(msg: dict) -> None:
             with st.expander(f"Sources · {len(msg['sources'])}", expanded=msg.get("ouvert", False)):
                 for i, src in enumerate(msg["sources"], 1):
                     st.text(f"{i}. {src.get('display_name', src['fichier'])}")
-                    st.caption(src["categorie"])
+                    infos = [src["categorie"]]
+                    page = src.get("page")
+                    if page:
+                        page_end = src.get("page_end") or page
+                        infos.append(f"p. {page}" if page_end == page else f"p. {page}-{page_end}")
+                    similarite = src.get("similarite")
+                    if similarite is not None:
+                        infos.append(f"similarité {similarite:.2f}")
+                    st.caption(" · ".join(infos))
                     st.caption(src["extrait"])
         if msg.get("meta"):
             m = msg["meta"]
             theme.kv(
                 [
                     ("Latence", f"{m['temps_ms'] / 1000:.1f} s"),
-                    ("Extraits trouvés", str(m["nb_chunks_trouves"])),
+                    ("Extraits utilisés", str(m.get("nb_chunks_utilises", m["nb_chunks_trouves"]))),
+                    ("Mode de recherche", m.get("mode_recherche", "sémantique")),
                     ("Périmètre", m["filtre"]),
                 ]
             )
@@ -159,6 +178,7 @@ if question:
                     n_results=n_sources,
                     category=filtre_categorie,
                     source_file=filtre_fichier,
+                    hybrid=hybride,
                 )
         except api_client.ApiError as exc:
             st.session_state["chat"].append({"role": "assistant", "erreur": True, "content": exc.message})
@@ -173,6 +193,8 @@ if question:
                 "meta": {
                     "temps_ms": float(resultat.get("temps_ms", 0.0)),
                     "nb_chunks_trouves": resultat.get("nb_chunks_trouves", 0),
+                    "nb_chunks_utilises": resultat.get("nb_chunks_utilises", resultat.get("nb_chunks_trouves", 0)),
+                    "mode_recherche": resultat.get("mode_recherche", "sémantique"),
                     "filtre": resultat.get("filtre", libelle),
                 },
             })

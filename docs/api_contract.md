@@ -120,11 +120,17 @@ Corps JSON :
   "question": "Quelles sont les règles de prêt à la bibliothèque ?",
   "n_results": 4,
   "category": "Textes réglementaires",
-  "source_file": "06_reglement_bibliotheque.txt"
+  "source_file": "06_reglement_bibliotheque.txt",
+  "hybrid": true,
+  "min_similarity": 0.30
 }
 ```
 
 `question` est obligatoire (1–2000 caractères). `n_results` est facultatif (1–20, défaut 4); `category` et `source_file` sont facultatifs et peuvent être combinés. La catégorie doit être l'une des cinq valeurs retournées par `/api/categories`, ou un ancien alias reconnu. La réponse utilise le nouveau libellé.
+
+Deux réglages facultatifs pilotent la récupération (absents ou `null` : réglage serveur) :
+- `hybrid` (booléen, défaut serveur activé) : recherche hybride qui combine le classement vectoriel et un classement lexical BM25. Les passages à termes exacts (montants, numéros d'article, dates) remontent mieux ; les passages venus du seul classement lexical ont `similarite: null`. La page **Questions** propose la même bascule.
+- `min_similarity` (nombre entre 0 et 1, défaut serveur 0.30) : seuil de similarité cosinus en dessous duquel un extrait n'est ni généré ni renvoyé. `0` désactive le filtrage. Sur un index sans métrique cosinus, le seuil n'est pas applicable.
 
 Réponse `200` :
 
@@ -133,17 +139,20 @@ Réponse `200` :
   "question": "...",
   "reponse": "...",
   "sources": [
-    {"document_id": "identifiant_opaque_du_document", "display_name": "06_reglement_bibliotheque.pdf", "fichier": "06_reglement_bibliotheque.txt", "categorie": "Textes réglementaires", "extrait": "..."}
+    {"document_id": "identifiant_opaque_du_document", "display_name": "06_reglement_bibliotheque.pdf", "fichier": "06_reglement_bibliotheque.txt", "categorie": "Textes réglementaires", "extrait": "...", "page": 3, "page_end": 3, "similarite": 0.62}
   ],
   "filtre": "catégorie=Textes réglementaires + fichier=06_reglement_bibliotheque.txt",
   "temps_ms": 1234.5,
-  "nb_chunks_trouves": 2
+  "nb_chunks_trouves": 2,
+  "nb_chunks_utilises": 2,
+  "mode_recherche": "hybride",
+  "seuil_similarite": 0.3
 }
 ```
 
-La réponse peut être partielle : l'assistant restitue les éléments établis et précise les points non renseignés dans les extraits consultés. Les faits documentaires citent leur fichier ; les éventuelles explications générales d'un terme administratif sont signalées comme telles. `sources[].extrait` contient le texte entier du chunk récupéré, pour vérifier les affirmations.
+La réponse peut être partielle : l'assistant restitue les éléments établis et précise les points non renseignés dans les extraits consultés. Les faits documentaires citent leur fichier et, quand l'index connait la page de l'extrait, sa page (`[Source : fichier, p. X]`) ; les éventuelles explications générales d'un terme administratif sont signalées comme telles. `sources[].extrait` contient le texte entier du chunk récupéré, pour vérifier les affirmations. `page` / `page_end` valent `null` pour les extraits indexés sans frontière de page (anciens corpus, TXT simples). `nb_chunks_utilises` compte les extraits effectivement fournis au modèle après seuil.
 
-Sans extrait exploitable dans le périmètre sélectionné, la route renvoie `200`, `sources: []`, `nb_chunks_trouves: 0` et un message invitant à reformuler ou à élargir les filtres. Cela ne constitue pas une vérification exhaustive de toute la base.
+Sans extrait exploitable dans le périmètre sélectionné (aucun trouvé ou tous sous le seuil), la route renvoie `200`, `sources: []`, `nb_chunks_trouves: 0` et un message invitant à reformuler ou à élargir les filtres. Cela ne constitue pas une vérification exhaustive de toute la base.
 
 Erreurs : `400` (catégorie inconnue), `422` (question/corps invalide), `503` (pipeline RAG, ChromaDB, modèle local ou Ollama indisponible, ou génération vide). Une panne ne déclenche plus de recherche simulée dans le JSON des chunks et ne renvoie plus de réponse `[MOCK]`. Le message de l'erreur 503 distingue explicitement une indisponibilité technique d'une information manquante ; le détail technique reste dans les logs serveur.
 
@@ -187,7 +196,9 @@ Exemple de format de réponse (`200`, valeurs illustratives) :
       "section": "2.2 La bourse sociale",
       "chunk_index": 3,
       "distance": 0.23,
-      "similarite": 0.77
+      "similarite": 0.77,
+      "page": 2,
+      "page_end": 2
     }
   ],
   "nb_resultats": 1,
@@ -197,7 +208,7 @@ Exemple de format de réponse (`200`, valeurs illustratives) :
 }
 ```
 
-- Une seule source canonique est interrogée par groupe de contenu ; les anciens alias regroupés restent acceptés comme filtres. Les passages sont triés par distance croissante et dédoublonnés par identité documentaire et indice de chunk ; `chunk_index` est basé sur zéro. La page regroupe ensuite les passages d'une même source, en conservant l'ordre du meilleur passage de chaque document.
+- Une seule source canonique est interrogée par groupe de contenu ; les anciens alias regroupés restent acceptés comme filtres. Les passages sont triés par distance croissante et dédoublonnés par identité documentaire et indice de chunk ; `chunk_index` est basé sur zéro. La page regroupe ensuite les passages d'une même source, en conservant l'ordre du meilleur passage de chaque document. `page` / `page_end` valent `null` si l'extrait n'a pas de frontière de page indexée ; l'exploration sémantique n'applique ni seuil ni classement lexical (voir `POST /api/query`).
 - `similarite = 1 - distance`, bornée à [−1, 1], **uniquement** si les métadonnées de l'index déclarent la métrique `cosine`. Sinon elle vaut `null` et la distance brute reste disponible. Ce score n'est pas une probabilité d'exactitude ni une classification du domaine du document.
 - Une recherche sémantique renvoie les voisins les plus proches ; elle ne garantit pas leur pertinence absolue, même pour une demande hors sujet.
 - Aucun passage dans le périmètre donne `200`, `resultats: []`, `nb_resultats: 0`, `nb_documents: 0`. Un filtre fichier devenu obsolète ne recherche pas dans les autres fichiers.

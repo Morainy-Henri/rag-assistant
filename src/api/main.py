@@ -124,15 +124,23 @@ class QueryRequest(BaseModel):
     category: str | None = None
     source_file: str | None = None
     n_results: int = Field(default=4, ge=1, le=20)
+    # Recherche hybride (BM25 lexical + vecteurs) : None = réglage serveur.
+    hybrid: bool | None = None
+    # Seuil de similarité cosinus appliqué aux extraits donnés au modèle.
+    # None = réglage serveur ; 0 désactive le filtrage.
+    min_similarity: float | None = Field(default=None, ge=0, le=1)
 
 
 class QueryResponse(BaseModel):
     question: str
     reponse: str
-    sources: list[dict[str, str]]
+    sources: list[dict[str, Any]]
     filtre: str
     temps_ms: float
     nb_chunks_trouves: int
+    nb_chunks_utilises: int
+    mode_recherche: str
+    seuil_similarite: float
 
 
 class HealthResponse(BaseModel):
@@ -251,10 +259,13 @@ def query_documents(request: QueryRequest) -> QueryResponse:
             n_results=request.n_results,
             category=category,
             source_file=request.source_file,
+            hybrid=request.hybrid,
+            min_similarity=request.min_similarity,
         )
         logger.info(
-            "Query RAG: '%s' -> %s chunks, %sms",
-            request.question[:40], result["nb_chunks_trouves"], result["temps_ms"],
+            "Query RAG: '%s' -> %s chunks (%s utilisés, mode %s), %sms",
+            request.question[:40], result["nb_chunks_trouves"],
+            result["nb_chunks_utilises"], result["mode_recherche"], result["temps_ms"],
         )
         return QueryResponse(**result)
     except Exception as exc:
