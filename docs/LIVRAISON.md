@@ -33,42 +33,56 @@ Le dépôt GitHub contient tout, validé par les tests :
 
 ## 3. Lien Hugging Face Spaces : déploiement final
 
-Le Space est un **dépôt Git séparé** sur huggingface.co. Tout le nécessaire
-est prêt dans `hf-space/` : `Dockerfile` (Ollama + dépendances + modèles
-téléchargés au build), `start.sh` (Ollama → index → API → interface) et le
-`README.md` du Space (métadonnées HF).
+Le Space utilise le **SDK Gradio (gratuit)** — le SDK Docker est devenu payant.
+Le dossier `hf-space-gradio/` contient tout : `app.py` télécharge Ollama et le
+modèle au démarrage, construit l'index ChromaDB, puis lance API + interface.
+Le dossier `hf-space/` (Docker) reste disponible pour un compte HF payant.
 
-### Étapes (gratuites, compte HF standard)
+### Étapes gratuites (compte HF standard)
 
-```bash
-# 1. Créer le Space (une fois) : https://huggingface.co/new-space
-#    → Nom : rag-assistant-uvk · SDK : Docker · Public (gratuit)
-#    ou en ligne de commande après `pip install -U huggingface_hub` :
+1. **Compte** : https://huggingface.co/join → vérifier l'e-mail.
+2. **Clé** : https://huggingface.co/settings/tokens → New token → nom `space-rag`,
+   type **Write** → copier la clé `hf_...`.
+3. **Space** : https://huggingface.co/new-space → nom `rag-assistant-uvk`,
+   SDK **Gradio → Blank**, hardware **CPU basic · FREE**, Public → Create Space.
+4. **En local (PowerShell, à la racine du dépôt, après `git pull origin main`)** :
 
-# 2. Se connecter et cloner le Space vide
-huggingface-cli login
-git clone https://huggingface.co/spaces/VOTRE-UTILISATEUR/rag-assistant-uvk
+```powershell
+mkdir ..\space-rag | Out-Null
+Copy-Item -Recurse src, interface, docs ..\space-rag\
+New-Item -ItemType Directory ..\space-rag\data | Out-Null
+Copy-Item -Recurse data\raw, data\processed, data\chunks ..\space-rag\data\
+Copy-Item data\documents_registry.json ..\space-rag\data\
+Copy-Item hf-space-gradio\app.py, hf-space-gradio\requirements.txt ..\space-rag\
+Copy-Item hf-space-gradio\README.md ..\space-rag\README.md -Force
+
+cd ..
+git clone https://huggingface.co/spaces/VOTRE-USER/rag-assistant-uvk
 cd rag-assistant-uvk
-
-# 3. Copier le projet + les fichiers de déploiement à la racine du Space
-#    (depuis la racine du dépôt GitHub) :
-cp -r src interface data docs hf-space/Dockerfile hf-space/start.sh .
-cp hf-space/README.md README.md        # le Space exige son propre README (métadonnées)
-
-# 4. Publier
-git add . && git commit -m "Déploiement DocuClassif AI sur Hugging Face Spaces" && git push
+Copy-Item -Recurse -Force ..\space-rag\* .
+git add .
+git commit -m "Deploiement DocuClassif AI"
+git push     # identifiant : pseudo HF ; mot de passe : la clé hf_...
 ```
 
-Le premier build télécharge les modèles (~10 min) ; ensuite, les redémarrages
-sont rapides (modèles dans l'image). L'URL à rendre :
-`https://huggingface.co/spaces/VOTRE-UTILISATEUR/rag-assistant-uvk`
+5. **Attendre le build** (~10 min, badge *Building* → *Running*) ; premier
+   démarrage : téléchargements d'Ollama (~1 Go) et du modèle (~800 Mo).
+6. **URL à rendre** : `https://huggingface.co/spaces/VOTRE-USER/rag-assistant-uvk`
 
 ### À connaître avant la démo
 
-- **Latence** : 2 vCPU gratuits → réponse en ~10 à 40 s (modèle `llama3.2:1b`
+- **Latence** : 2 vCPU gratuits → réponse en ~15 à 40 s (modèle `llama3.2:1b`
   dans le Space ; `llama3.2` reste la référence en local).
-- **Uploads** : les documents ajoutés dans l'interface du Space ne survivent
-  pas au redémarrage (système de fichiers éphémère) ; le corpus de base est
-  reconstruit automatiquement.
-- **Coût** : 0 €. Space Docker public gratuit (2 vCPU / 16 Go), modèles
+- **Uploads** : perdus au redémarrage du Space (système de fichiers éphémère) ;
+  le corpus de base est reconstruit automatiquement.
+- **Coût** : 0 €. Space Gradio public gratuit (2 vCPU / 16 Go), modèles
   open-source, aucune clé d'API.
+
+## Dépannage Space
+
+- **Build error / badge rouge** : onglet **Logs** sur la page du Space → copier
+  les dernières lignes → corriger puis `git push` à nouveau.
+- **Restart** : bouton *Settings → Restart Space* ; le premier écran après
+  redémarrage peut rester « Building » le temps des téléchargements.
+- **Ollama indisponible au démarrage** : `app.py` retente à chaque démarrage ;
+  vérifier les logs pour l'URL qui a échoué.

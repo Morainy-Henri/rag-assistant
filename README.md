@@ -18,9 +18,11 @@ Assistant de questions-réponses sur un corpus de documents institutionnels, con
 
 ## Déploiement Hugging Face Spaces
 
-Le déploiement démo (un conteneur Docker : Ollama + API + interface) est prêt
-dans `hf-space/` — procédure complète et livrables dans `docs/LIVRAISON.md`,
-schéma d'architecture dans `docs/architecture_pipeline.png`.
+Le déploiement démo (SDK **Gradio**, gratuit : Ollama téléchargé au démarrage +
+API + interface dans un même Space) est prêt dans `hf-space-gradio/` — procédure
+pas à pas et livrables dans `docs/LIVRAISON.md`, schéma d'architecture dans
+`docs/architecture_pipeline.png`. Une variante Docker (`hf-space/`) reste
+disponible pour les comptes HF avec le SDK Docker.
 
 ## Structure
 
