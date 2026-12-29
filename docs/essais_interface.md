@@ -99,6 +99,13 @@ Repère attendu : la bascule **Recherche hybride (mots-clés + sens)** sous les 
 3. **Seuil de similarité** : poser volontairement une question sans rapport (« recette de,riz » ou une phrase hors domaine). Si aucun extrait ne dépasse le seuil, la réponse invite à reformuler ou élargir les filtres, sans prétendre avoir vérifié toute la base ; c'est un comportement attendu, pas une panne. Le réglage fin se fait via `min_similarity` dans `/api/query` ou `RAG_MIN_SIMILARITY` au lancement de l'API.
 4. **Latence et cohérence** : comparer la latence affichée dans les deux modes sur la même machine ; le mode hybride ajoute le classement lexical, sans appel réseau supplémentaire. `Extraits utilisés` peut être inférieur à `Sources affichées` quand le seuil écarte des extraits.
 
-## 8. Retour utile
+## 8. Conversation multi-tours et état du moteur
+
+1. **Suivi de conversation** : dans **Questions**, poser « Quelles sont les conditions pour renouveler ma bourse ? », puis « Et pour les bourses de mobilité ? ». La deuxième réponse doit porter sur la mobilité, comme si la question avait été posée seule : dans les méta de la réponse, **Recherchée comme** montre la question autonome réécrite. Reposer ensuite la même question seule après **Réinitialiser** : les sources doivent être comparables.
+2. **Sans réécriture** : vérifier qu'une première question isolée (après réinitialisation) n'affiche pas de ligne **Recherchée comme** — aucun appel de réécriture inutile.
+3. **État du moteur** : la sidebar affiche **Ollama : Prêt** quand le serveur tourne avec `llama3.2` installé. Arrêter Ollama, rafraîchir une page : la ligne devient **Injoignable** (et le tableau de bord aussi). Relancer Ollama sans le modèle installé : **Modèle absent**. Cette lecture évite de poser une question pour découvrir un 503.
+4. **Latence des suivis** : comparer la latence affichée d'une question avec historique et d'une question isolée ; la réécriture ajoute un appel local court, mesurable dans les méta.
+
+## 9. Retour utile
 
 Pour chaque anomalie, noter le repère de version, la page, les actions, le message affiché et le fichier concerné. Joindre une capture sans données sensibles. Pour une mauvaise réponse, comparer aussi les sources ; ne pas confondre une erreur du moteur avec une information absente du document.

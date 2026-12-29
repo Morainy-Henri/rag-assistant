@@ -171,8 +171,9 @@ def query(
     source_file: str | None = None,
     hybrid: bool | None = None,
     min_similarity: float | None = None,
+    history: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """POST /api/query — question RAG avec filtres et réglages facultatifs."""
+    """POST /api/query — question RAG avec filtres, réglages et conversation."""
     body: dict[str, Any] = {"question": question, "n_results": n_results}
     if category:
         body["category"] = category
@@ -182,6 +183,8 @@ def query(
         body["hybrid"] = hybrid
     if min_similarity is not None:
         body["min_similarity"] = min_similarity
+    if history:
+        body["history"] = history
     return _request("POST", "/api/query", TIMEOUT_QUERY, json=body)
 
 

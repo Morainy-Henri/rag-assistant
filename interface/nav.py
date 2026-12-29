@@ -47,6 +47,19 @@ def api_state() -> tuple[dict | None, str | None]:
         return None, exc.message
 
 
+def ollama_state(health: dict | None) -> str:
+    """Libellé court de l'état du moteur Ollama, lu depuis /api/health."""
+    if health is None:
+        return "—"
+    if not health.get("ollama_disponible", False):
+        return "Injoignable"
+    if health.get("modele_llm_present") is False:
+        return "Modèle absent"
+    if health.get("modele_llm_present") is None:
+        return "À vérifier"
+    return "Prêt"
+
+
 def setup(page_key: str, page_title: str, page_icon: str = "◼") -> tuple[dict | None, str | None]:
     """Config + CSS + sidebar. À appeler en tout premier dans chaque page.
 
@@ -79,7 +92,7 @@ def setup(page_key: str, page_title: str, page_icon: str = "◼") -> tuple[dict 
         theme.html('<div style="height:.4rem"></div>')
         rows = [
             ("Modèle", health.get("modele_llm", "—") if health else "—"),
-            ("Moteur", "Ollama (local)"),
+            ("Ollama", ollama_state(health)),
             ("Base", "ChromaDB (local)"),
             ("Index", "Accessible" if health and health.get("index_disponible", True) else "Indisponible"),
             ("Mode", mode),

@@ -1,7 +1,5 @@
 import time
 
-from langchain_ollama import ChatOllama
-
 from src.rag.retriever import get_retriever
 from src.rag import settings
 
@@ -70,6 +68,25 @@ NO_CONTEXT_RESPONSE = (
     "Essayez de reformuler votre question ou d'élargir les filtres de recherche."
 )
 
+# Réécriture d'une question de suivi en question autonome, avant la recherche.
+REWRITE_SYSTEM_PROMPT = """Tu prépares la recherche documentaire d'une conversation.
+À partir de l'échange précédent, réécris la DERNIÈRE question de l'utilisateur
+comme une question autonome et précise : les références floues (« ce », « cette »,
+« aussi », « et pour… ») sont remplacées par le sujet réel de la conversation.
+Ne réponds pas à la question, n'ajoute aucune information nouvelle et garde les
+mots-clés importants de la question. Réponds UNIQUEMENT par la question
+réécrite, sans guillemets, sans préambule, sans point final."""
+
+# Consignes supplémentaires quand une conversation précède la question.
+HISTORY_SYSTEM_NOTE = """
+
+CONTEXTE CONVERSATIONNEL :
+- La conversation précédente sert à comprendre la question en cours
+  (sous-entendus, sujet porté par « ce », « cette », « aussi »), jamais à
+  fournir des règles, montants ou dates de l'université.
+- Les faits documentaires de la réponse restent étayés par les extraits du
+  présent contexte. Ne cite jamais la conversation comme source documentaire."""
+
 
 class RAGPipeline:
     """Pipeline RAG complet avec filtres par catégorie et par fichier."""
@@ -77,7 +94,17 @@ class RAGPipeline:
     def __init__(self):
         """Initialise le pipeline (modèles + base de données)."""
         print("🔄 Initialisation du pipeline RAG...")
-        
+
+        # Import différé : les tests et la validation sans Ollama n'ont pas
+        # besoin de la dépendance lourde (style des autres modules du projet).
+        try:
+            from langchain_ollama import ChatOllama
+        except ImportError as exc:
+            raise RuntimeError(
+                "langchain-ollama est absent. Active le venv puis lance : "
+                "python -m pip install -r requirements.txt"
+            ) from exc
+
         # Recherche partagée avec la page sémantique, sans double chargement du modèle.
         self.retriever = get_retriever()
         self.collection = self.retriever.get_collection()
@@ -85,14 +112,26 @@ class RAGPipeline:
         print(f"  ✅ ChromaDB connecté ({self.collection.count()} chunks)")
         print("  ✅ Modèle d'embedding partagé chargé")
         
-        # 3. LLM local
+        # 3. LLM local — un délai maximal évite qu'une requête reste
+        #    bloquée indéfiniment si Ollama se fige (échec 503 propre).
         self.llm = ChatOllama(
             model=LLM_MODEL,
             temperature=0.1,
             num_ctx=8192,
             num_predict=768,
+            base_url=settings.OLLAMA_BASE_URL,
+            client_kwargs={"timeout": settings.LLM_TIMEOUT_GENERATION},
         )
-        print(f"  ✅ LLM chargé ({LLM_MODEL})")
+        print(f"  ✅ LLM chargé ({LLM_MODEL}, délai max {settings.LLM_TIMEOUT_GENERATION:.0f}s)")
+        # 4. Réécrivain léger pour les questions de suivi (voir rewrite_question).
+        self.rewriter = ChatOllama(
+            model=LLM_MODEL,
+            temperature=0.1,
+            num_ctx=4096,
+            num_predict=200,
+            base_url=settings.OLLAMA_BASE_URL,
+            client_kwargs={"timeout": settings.LLM_TIMEOUT_REWRITE},
+        )
         print("🚀 Pipeline RAG prêt !\n")
     
     def search(self, question, n_results=4, category=None, source_file=None,
@@ -134,15 +173,52 @@ class RAGPipeline:
         if page_end != page:
             return f" | Pages : {page}-{page_end}"
         return f" | Page : {page}"
+
+    @staticmethod
+    def _transcript(history) -> str:
+        return "\n".join(
+            f"{'Utilisateur' if turn['role'] == 'user' else 'Assistant'} : {turn['content']}"
+            for turn in history
+        )
+
+    def rewrite_question(self, question, history):
+        """Question de suivi -> question autonome pour la recherche.
+
+        Toute panne du réécrivain retombe sur la question brute : la
+        conversation ne doit jamais transformer une panne de réécriture en
+        réponse fausse. None signifie « pas de réécriture exploitable ».
+        """
+        if not history or settings.HISTORY_TURNS == 0:
+            return None
+        try:
+            prompt = (
+                f"ÉCHANGE PRÉCÉDENT :\n{self._transcript(history)}\n\n"
+                f"DERNIÈRE QUESTION À RÉÉCRIRE :\n{question}"
+            )
+            response = self.rewriter.invoke([
+                ("system", REWRITE_SYSTEM_PROMPT),
+                ("human", prompt),
+            ])
+            rewritten = response.content.strip() if isinstance(response.content, str) else ""
+            rewritten = rewritten.strip(" \"'«»\n\t")
+        except Exception:
+            return None
+        if not rewritten or len(rewritten) > 500:
+            return None
+        # Une réécriture identique à la question n'apporte rien.
+        if rewritten.casefold() == question.casefold():
+            return None
+        return rewritten
     
-    def generate_response(self, question, chunks):
+    def generate_response(self, question, chunks, history=None):
         """
         Génère une réponse à partir des chunks trouvés.
-        
+
         Args:
             question: La question de l'utilisateur
             chunks: Les chunks trouvés par la recherche
-        
+            history: Messages précédents (contexte conversationnel facultatif)
+
         Returns:
             str: La réponse générée par le LLM
         """
@@ -160,11 +236,19 @@ class RAGPipeline:
                 f"{chunk['text']}"
             )
         context = "\n\n---\n\n".join(context_parts)
-        prompt = RAG_PROMPT.format(context=context, question=question)
+        # La conversation précède la question : elle éclaire les sous-entendus,
+        # sans jamais remplacer les extraits comme source des règles.
+        conversation = ""
+        if history:
+            conversation = (
+                f"CONVERSATION PRÉCÉDENTE (contexte, pas une source documentaire) :\n"
+                f"{self._transcript(history)}\n\n"
+            )
+        prompt = conversation + RAG_PROMPT.format(context=context, question=question)
 
         # Les instructions gardent leur rôle système, distinct du texte récupéré.
         response = self.llm.invoke([
-            ("system", RAG_SYSTEM_PROMPT),
+            ("system", RAG_SYSTEM_PROMPT + (HISTORY_SYSTEM_NOTE if history else "")),
             ("human", prompt),
         ])
         answer = response.content.strip()
@@ -174,7 +258,7 @@ class RAGPipeline:
         return answer
     
     def query(self, question, n_results=4, category=None, source_file=None,
-              hybrid=None, min_similarity=None):
+              hybrid=None, min_similarity=None, history=None):
         """
         Méthode principale : recherche + génération en une seule étape.
 
@@ -185,11 +269,13 @@ class RAGPipeline:
             source_file: Filtre par fichier (optionnel)
             hybrid: Recherche hybride (BM25 + vecteurs) ; None = réglage défaut
             min_similarity: Seuil de similarité ; None = réglage défaut
+            history: Messages précédents (role/content) pour une question de suivi
 
         Returns:
             dict: {
                 "question": str,
                 "reponse": str,
+                "question_reformulee": str | None,
                 "sources": list,
                 "filtre": str,
                 "temps_ms": float,
@@ -205,10 +291,17 @@ class RAGPipeline:
             hybrid = settings.HYBRID_DEFAULT
         if min_similarity is None:
             min_similarity = settings.MIN_SIMILARITY
+        # Bornage : quelques échanges suffisent, un long historique diluerait
+        # les extraits dans la fenêtre du modèle.
+        history = list(history)[-settings.HISTORY_TURNS:] if history else []
 
-        # 1. Recherche (le seuil de similarité est appliqué par le récupérateur)
+        # 1. Question de suivi : réécriture autonome, puis recherche sur la
+        #    reformulation (la question affichée et la réponse restent celles
+        #    de l'utilisateur).
+        question_reformulee = self.rewrite_question(question, history)
+        question_recherche = question_reformulee or question
         chunks = self.search(
-            question=question,
+            question=question_recherche,
             n_results=n_results,
             category=category,
             source_file=source_file,
@@ -216,8 +309,8 @@ class RAGPipeline:
             min_similarity=min_similarity,
         )
 
-        # 2. Génération
-        reponse = self.generate_response(question, chunks)
+        # 2. Génération (la conversation éclaire la réponse)
+        reponse = self.generate_response(question, chunks, history=history)
 
         # 3. Formater les sources (dédoublonnées)
         sources = []
@@ -252,6 +345,7 @@ class RAGPipeline:
         return {
             "question": question,
             "reponse": reponse,
+            "question_reformulee": question_reformulee,
             "sources": sources,
             "filtre": filtre,
             "temps_ms": round(elapsed, 1),

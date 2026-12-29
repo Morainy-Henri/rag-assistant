@@ -146,14 +146,16 @@ def afficher_message(msg: dict) -> None:
                     st.caption(src["extrait"])
         if msg.get("meta"):
             m = msg["meta"]
-            theme.kv(
-                [
-                    ("Latence", f"{m['temps_ms'] / 1000:.1f} s"),
-                    ("Extraits utilisés", str(m.get("nb_chunks_utilises", m["nb_chunks_trouves"]))),
-                    ("Mode de recherche", m.get("mode_recherche", "sémantique")),
-                    ("Périmètre", m["filtre"]),
-                ]
-            )
+            lignes = [
+                ("Latence", f"{m['temps_ms'] / 1000:.1f} s"),
+                ("Extraits utilisés", str(m.get("nb_chunks_utilises", m["nb_chunks_trouves"]))),
+                ("Mode de recherche", m.get("mode_recherche", "sémantique")),
+            ]
+            reformulee = m.get("question_reformulee")
+            if reformulee:
+                lignes.append(("Recherchée comme", reformulee[:100] + ("…" if len(reformulee) > 100 else "")))
+            lignes.append(("Périmètre", m["filtre"]))
+            theme.kv(lignes)
 
 
 # ---------------------------------------------------------------------------
@@ -164,6 +166,17 @@ saisie = st.chat_input("Posez votre question sur les documents…")
 question = saisie or pending
 
 if question:
+    # Conversation précédente : la question est réécrite en question
+    # autonome côté API (« Et pour les bourses ? » -> sujet réel).
+    # On écarte le message d'accueil et les messages d'erreur.
+    historique = [
+        {"role": message["role"], "content": message["content"]}
+        for message in st.session_state["chat"]
+        if message["role"] in ("user", "assistant")
+        and message.get("content")
+        and not message.get("erreur")
+        and (message["role"] == "user" or message.get("meta") is not None)
+    ][-4:]  # 2 échanges, comme le défaut RAG_HISTORY_TURNS côté API
     st.session_state["chat"].append({"role": "user", "content": question})
     if portee == "Par fichier" and not fichiers:
         st.session_state["chat"].append({
@@ -179,6 +192,7 @@ if question:
                     category=filtre_categorie,
                     source_file=filtre_fichier,
                     hybrid=hybride,
+                    history=historique,
                 )
         except api_client.ApiError as exc:
             st.session_state["chat"].append({"role": "assistant", "erreur": True, "content": exc.message})
@@ -195,6 +209,7 @@ if question:
                     "nb_chunks_trouves": resultat.get("nb_chunks_trouves", 0),
                     "nb_chunks_utilises": resultat.get("nb_chunks_utilises", resultat.get("nb_chunks_trouves", 0)),
                     "mode_recherche": resultat.get("mode_recherche", "sémantique"),
+                    "question_reformulee": resultat.get("question_reformulee"),
                     "filtre": resultat.get("filtre", libelle),
                 },
             })

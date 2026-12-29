@@ -12,6 +12,7 @@ import re
 from typing import Any
 
 from src.categories import CATEGORY_DEFINITIONS, CATEGORY_LABELS, normalize_category
+from src.rag import settings
 
 CATEGORIES = CATEGORY_LABELS
 DOMAIN_MATCH_THRESHOLD = 0.70
@@ -177,7 +178,7 @@ def classify_document(text: str, model_name: str = "llama3.2") -> dict[str, Any]
         format="json",
         num_ctx=8192,
         num_predict=512,
-        base_url="http://127.0.0.1:11434",
+        base_url=settings.OLLAMA_BASE_URL,
         client_kwargs={"timeout": 60},
     )
     response = llm.invoke([

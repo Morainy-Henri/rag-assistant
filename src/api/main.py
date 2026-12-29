@@ -18,6 +18,7 @@ from src.api.routes.documents import router as documents_router, document_call
 from src.document_store import DocumentError, get_document_store
 from src.document_files import ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, DocumentFileError, extract_text, safe_filename
 from src.categories import CATEGORY_LABELS, normalize_category
+from src.rag import settings
 from src.rag.classifier import (
     classification_unavailable,
     classify_with_alternatives,
@@ -119,6 +120,12 @@ class ConfirmRequest(BaseModel):
     categorie: str
 
 
+class HistoryTurn(BaseModel):
+    """Un message précédent de la conversation, pour les questions de suivi."""
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
 class QueryRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     category: str | None = None
@@ -129,11 +136,15 @@ class QueryRequest(BaseModel):
     # Seuil de similarité cosinus appliqué aux extraits donnés au modèle.
     # None = réglage serveur ; 0 désactive le filtrage.
     min_similarity: float | None = Field(default=None, ge=0, le=1)
+    # Conversation précédente (4 messages = 2 échanges recommandés) : la
+    # question est réécrite en question autonome avant la recherche.
+    history: list[HistoryTurn] = Field(default_factory=list, max_length=8)
 
 
 class QueryResponse(BaseModel):
     question: str
     reponse: str
+    question_reformulee: str | None = None
     sources: list[dict[str, Any]]
     filtre: str
     temps_ms: float
@@ -151,6 +162,8 @@ class HealthResponse(BaseModel):
     nb_chunks: int
     categories: dict[str, int]
     index_disponible: bool
+    ollama_disponible: bool
+    modele_llm_present: bool | None = None
     erreur_index: str | None = None
 
 
@@ -182,6 +195,29 @@ def classify_text_real(text: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
+def check_ollama(model: str) -> tuple[bool, bool | None]:
+    """Ping léger d'Ollama (/api/tags) : aucune génération, aucun réseau externe.
+
+    Retourne (serveur joignable, modèle présent) ; la présence du modèle est
+    None quand la liste ne peut pas être lue."""
+    import requests
+    try:
+        response = requests.get(
+            f"{settings.OLLAMA_BASE_URL}/api/tags", timeout=(1.0, 2.0))
+    except requests.RequestException:
+        return False, None
+    if response.status_code != 200:
+        return True, None
+    try:
+        names = [str(item.get("name", "")) for item in response.json().get("models", [])]
+    except Exception:
+        return True, None
+    base = model.casefold()
+    present = any(name.casefold() == base or name.casefold().startswith(base + ":")
+                  for name in names)
+    return True, present
+
+
 @app.get("/api/health", response_model=HealthResponse, tags=["Système"])
 def health_check() -> HealthResponse:
     try:
@@ -190,12 +226,15 @@ def health_check() -> HealthResponse:
     except DocumentError as exc:
         documents, index_available, error = [], False, str(exc)
     counts = Counter(document["categorie"] for document in documents)
+    ollama_up, model_present = check_ollama(LLM_MODEL)
     return HealthResponse(
         status="ok" if index_available else "index_indisponible",
         modele_llm=LLM_MODEL, modele_embedding=EMBEDDING_MODEL.rsplit("/", 1)[-1],
         nb_documents=len(documents), nb_chunks=sum(doc["chunks_count"] for doc in documents),
         categories={category: counts.get(category, 0) for category in CATEGORIES},
-        index_disponible=index_available, erreur_index=error,
+        index_disponible=index_available,
+        ollama_disponible=ollama_up, modele_llm_present=model_present,
+        erreur_index=error,
     )
 
 
@@ -261,11 +300,13 @@ def query_documents(request: QueryRequest) -> QueryResponse:
             source_file=request.source_file,
             hybrid=request.hybrid,
             min_similarity=request.min_similarity,
+            history=[turn.model_dump() for turn in request.history],
         )
         logger.info(
-            "Query RAG: '%s' -> %s chunks (%s utilisés, mode %s), %sms",
+            "Query RAG: '%s' -> %s chunks (%s utilisés, mode %s, reformulée=%s), %sms",
             request.question[:40], result["nb_chunks_trouves"],
-            result["nb_chunks_utilises"], result["mode_recherche"], result["temps_ms"],
+            result["nb_chunks_utilises"], result["mode_recherche"],
+            (result.get("question_reformulee") or "-")[:60], result["temps_ms"],
         )
         return QueryResponse(**result)
     except Exception as exc:

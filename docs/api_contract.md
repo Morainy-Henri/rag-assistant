@@ -20,6 +20,8 @@ Réponse `200` :
   "nb_documents": 16,
   "nb_chunks": 200,
   "index_disponible": true,
+  "ollama_disponible": true,
+  "modele_llm_present": true,
   "erreur_index": null,
   "categories": {
     "Textes réglementaires": 4,
@@ -32,6 +34,8 @@ Réponse `200` :
 ```
 
 Les nombres illustrent le corpus initial. Ils proviennent maintenant du **catalogue ChromaDB canonique**, pas des compteurs du registre : une fiche par contenu vérifiable, `nb_chunks` passages de ses sources canoniques, sans recompter les copies regroupées. `status: "ok"` signifie que l'API et l'index sont accessibles, pas qu'Ollama répond. Un index absent/inaccessible donne `200` avec `status: "index_indisponible"`, `index_disponible: false`, `erreur_index` explicite et compteurs à zéro **non interprétables comme un index vide**. Les routes de catalogue renvoient alors `503`.
+
+L'état du moteur est vérifié sans génération par un ping `GET /api/tags` d'Ollama (délai ~2 s maximum, adresse configurable par `OLLAMA_BASE_URL`) : `ollama_disponible` est `false` quand le serveur ne répond pas ; `modele_llm_present` vaut `true` si `modele_llm` figure dans les modèles installés, `false` si la liste est lisible sans lui, `null` si elle est illisible. La sidebar et le tableau de bord affichent cet état (« Prêt », « Modèle absent », « Injoignable », « À vérifier »).
 
 ## `POST /api/upload`
 
@@ -122,7 +126,11 @@ Corps JSON :
   "category": "Textes réglementaires",
   "source_file": "06_reglement_bibliotheque.txt",
   "hybrid": true,
-  "min_similarity": 0.30
+  "min_similarity": 0.30,
+  "history": [
+    {"role": "user", "content": "Quelles sont les conditions pour renouveler ma bourse ?"},
+    {"role": "assistant", "content": "La moyenne minimale est de 12/20 [Source : 02_guide_bourses.txt]…"}
+  ]
 }
 ```
 
@@ -132,12 +140,15 @@ Deux réglages facultatifs pilotent la récupération (absents ou `null` : régl
 - `hybrid` (booléen, défaut serveur activé) : recherche hybride qui combine le classement vectoriel et un classement lexical BM25. Les passages à termes exacts (montants, numéros d'article, dates) remontent mieux ; les passages venus du seul classement lexical ont `similarite: null`. La page **Questions** propose la même bascule.
 - `min_similarity` (nombre entre 0 et 1, défaut serveur 0.30) : seuil de similarité cosinus en dessous duquel un extrait n'est ni généré ni renvoyé. `0` désactive le filtrage. Sur un index sans métrique cosinus, le seuil n'est pas applicable.
 
+`history` (facultatif, 8 messages maximum) : conversation précédente, chaque message avec `role` (`user` ou `assistant`) et `content` (1–2000 caractères). Une question de suivi (« Et pour les bourses ? ») est alors réécrite par le modèle en question autonome avant la recherche ; cette réécriture échoue silencieusement en cas de panne (retour à la question brute) et ajoute une latence d'un appel local. La conversation sert aussi à la génération, sans jamais remplacer les extraits comme source des règles. Sans `history`, le comportement est inchangé.
+
 Réponse `200` :
 
 ```json
 {
   "question": "...",
   "reponse": "...",
+  "question_reformulee": "Quelles sont les règles de prêt à la bibliothèque universitaire ?",
   "sources": [
     {"document_id": "identifiant_opaque_du_document", "display_name": "06_reglement_bibliotheque.pdf", "fichier": "06_reglement_bibliotheque.txt", "categorie": "Textes réglementaires", "extrait": "...", "page": 3, "page_end": 3, "similarite": 0.62}
   ],
@@ -149,6 +160,8 @@ Réponse `200` :
   "seuil_similarite": 0.3
 }
 ```
+
+`question_reformulee` est `null` sans historique ou si la réécriture n'a rien apporté ; c'est la question effectivement utilisée pour la recherche.
 
 La réponse peut être partielle : l'assistant restitue les éléments établis et précise les points non renseignés dans les extraits consultés. Les faits documentaires citent leur fichier et, quand l'index connait la page de l'extrait, sa page (`[Source : fichier, p. X]`) ; les éventuelles explications générales d'un terme administratif sont signalées comme telles. `sources[].extrait` contient le texte entier du chunk récupéré, pour vérifier les affirmations. `page` / `page_end` valent `null` pour les extraits indexés sans frontière de page (anciens corpus, TXT simples). `nb_chunks_utilises` compte les extraits effectivement fournis au modèle après seuil.
 

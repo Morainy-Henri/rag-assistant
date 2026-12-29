@@ -91,6 +91,15 @@ Trois améliorations de la récupération s'appliquent aux questions (`/api/quer
 
 La numérotation traverse toute la chaîne : `extract.py` et l'extraction des téléversements marquent chaque page (`\f`), `clean.py` conserve ces frontières (elles ne changent **rien** au texte nettoyé, hors marqueurs), `chunk.py` attache la page à chaque extrait en recollant les tableaux et listes coupés par un changement de page, et `ingest.py` l'indexe dans ChromaDB. Des tests de non-régression vérifient que le corpus versionné est découpé à l'identique (`python -m pytest tests/ -q` avec `requirements-dev.txt`).
 
+## Conversation multi-tours
+
+`/api/query` accepte un `history` (liste `role`/`content`, 8 messages maximum ; la page **Questions** envoie les 2 derniers échanges). Une question de suivi comme « Et pour les bourses ? » est alors **réécrite en question autonome** par le modèle avant la recherche — la réponse reste basée sur les extraits, jamais sur la conversation comme source documentaire. La réécriture échoue silencieusement en cas de panne (retour à la question brute). La réponse expose `question_reformulee` (aussi affichée « Recherchée comme » dans l'interface). Sans historique, le comportement et les performances sont inchangés.
+
+## Délais maximaux et état du moteur
+
+- Chaque appel LLM a un délai maximal (`RAG_LLM_TIMEOUT`, défaut 120 s pour la génération ; `RAG_REWRITE_TIMEOUT`, défaut 60 s pour la réécriture) : un Ollama figé produit une erreur 503 lisible au lieu d'une requête qui pende.
+- `/api/health` vérifie désormais Ollama par un ping léger (`/api/tags`, sans génération) et renvoie `ollama_disponible` et `modele_llm_present`. La sidebar (« Ollama : Prêt / Modèle absent / Injoignable / À vérifier ») et le tableau de bord l'affichent en direct, ce qui permet de diagnostiquer un 503 avant de poser une question. L'adresse est configurable par `OLLAMA_BASE_URL` (partagée par le pipeline et le classifieur).
+
 ### Activer les pages sur le corpus versionné
 
 Le dépôt fournit déjà les chunks avec leurs pages. Pour reconstruire depuis les PDF bruts (ou après ajout d'un document) :
