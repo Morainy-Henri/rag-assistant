@@ -20,6 +20,10 @@ fichier par fichier :
   les supprime, en gardant la 1re occurrence pour ne perdre aucune info.
 - Numéros de page sous toutes leurs formes : "12", "- 12 -", "Page 12",
   "Page 12 sur 45", "12/45"...
+- Frontières de page (\f) CONSERVÉES sous forme de paragraphes-marqueurs :
+  chunk.py s'en sert pour numéroter chaque extrait (citations « p. X »).
+  Un paragraphe recollé à travers un changement de page ne reçoit pas de
+  marqueur faux : il couvre simplement deux pages.
 - Réparation de l'encodage cassé (Ã© -> é) et des caractères typographiques
   (’ « » — …) que l'ancien script SUPPRIMAIT (l’université devenait
   "luniversité" !).
@@ -391,6 +395,7 @@ def clean_text_with_stats(text):
         "entetes_repetes_supprimes": 0,    # en-têtes/pieds détectés auto
         "cesures_recollees": 0,            # mots coupés en fin de ligne
         "lignes_tableau_preservees": 0,    # lignes de tableaux aplatis
+        "frontieres_pages_conservees": 0,  # sauts de page gardés pour la numérotation
         "pages_detectees": 0,
     }
 
@@ -408,10 +413,19 @@ def clean_text_with_stats(text):
 
     # --- 3.1 Nettoyage ligne par ligne --------------------------------------
     lines = []
+    page_break_lines = set()          # lignes vides issues d'un saut de page
     for i, raw in enumerate(raw_lines):
         line = raw.strip()
+        if not line and PAGE_MARKER in raw:
+            # Saut de page : frontière de page = ligne vide, mais repérée
+            # pour conserver le marqueur dans le texte final (numérotation).
+            # (raw.strip() efface \x0c : tester le marqueur sur la ligne brute.)
+            lines.append("")
+            page_break_lines.add(len(lines) - 1)
+            continue
         if line == PAGE_MARKER:
             lines.append("")          # frontière de page = ligne vide
+            page_break_lines.add(len(lines) - 1)
             continue
         if not line:
             lines.append("")
@@ -581,7 +595,8 @@ def clean_text_with_stats(text):
 
         seen_once = set()
         kept = []
-        for line in lines:
+        kept_breaks = []              # suivi parallèle des frontières de page
+        for idx, line in enumerate(lines):
             key = repeated_key(line) if line else ""
             if key in header_keys:
                 if key in seen_once:      # on garde la 1re occurrence seulement
@@ -597,7 +612,9 @@ def clean_text_with_stats(text):
                         stats["entetes_repetes_supprimes"] += 1
                         continue
             kept.append(line)
+            kept_breaks.append(idx in page_break_lines)
         lines = kept
+        page_break_lines = {i for i, is_break in enumerate(kept_breaks) if is_break}
 
     # --- 3.3 Recoller les paragraphes (césures, sauts de ligne au milieu) ---
     # Deux familles d'extraction : si le fichier contient beaucoup de
@@ -686,8 +703,13 @@ def clean_text_with_stats(text):
                             and not re.search(r'[.!?;:]["\')\]]?\s*$', current)):
                         soft = True
                     if soft:
-                        continue
+                        continue    # recollé à travers la page : le marqueur
+                                    # serait faux, le paragraphe couvre 2 pages
             flush()
+            # Frontière de page conservée : chunk.py numérotera les extraits.
+            if i in page_break_lines and (not paragraphs or paragraphs[-1] != PAGE_MARKER):
+                paragraphs.append(PAGE_MARKER)
+                stats["frontieres_pages_conservees"] += 1
             continue
 
         if i in heading_idx:
@@ -786,6 +808,12 @@ def clean_text_with_stats(text):
     # --- 3.4 Finitions --------------------------------------------------------
     cleaned_paras = []
     for para in paragraphs:
+        if para == PAGE_MARKER:
+            # Frontière de page : paragraphe vide pour le RAG mais précieux
+            # pour la numérotation ; on la garde (sans doublon consécutif).
+            if not cleaned_paras or cleaned_paras[-1] != PAGE_MARKER:
+                cleaned_paras.append(PAGE_MARKER)
+            continue
         para = re.sub(r"[ \t]+", " ", para)
         para = re.sub(r"\s+(,|\.(?!\.))", r"\1", para)  # "mot ." -> "mot." ("..." épargné)
         # « l'UVK » devenu " l'UVK " : retirer les espaces INTÉRIEURES
@@ -955,6 +983,8 @@ def main(argv=None):
                 notes.append(f"{stats['cesures_recollees']} césure(s) recollée(s)")
             if stats["lignes_tableau_preservees"]:
                 notes.append(f"{stats['lignes_tableau_preservees']} ligne(s) de tableau préservée(s)")
+            if stats["frontieres_pages_conservees"]:
+                notes.append(f"{stats['frontieres_pages_conservees']} frontière(s) de page conservée(s) (numérotation des extraits)")
             if after < 500:
                 notes.append("⚠️ moins de 500 caractères : PDF scan/image possible, à vérifier")
             if pct > 40:

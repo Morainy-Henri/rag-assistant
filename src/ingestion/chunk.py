@@ -39,6 +39,9 @@ atteindre la taille visée, avec quatre règles d'or :
 Chaque chunk garde les métadonnées attendues par la suite du projet
 (id, source, chunk_index, text, char_count) + un champ "section"
 (ex : "TITRE II - ... > Article 5. - ...") utile pour les citations.
+Les champs "page" et "page_end" s'ajoutent quand le texte contient des
+frontières de page (\f conservées par clean.py) : ils alimentent les
+citations « [Source : fichier, p. X] » du RAG.
 
 UTILISATION
 -----------
@@ -53,6 +56,8 @@ import argparse
 import json
 import re
 import sys
+from bisect import bisect_right
+from dataclasses import dataclass
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -75,6 +80,96 @@ FLUSH_AT_MAJOR_HEADING = 150    # TITRE / CHAPITRE : seuil plus bas
 
 INPUT_CANDIDATES = ("doc_rag/processed", "data/processed", "processed")
 BACKUP_DIR_NAME = "_backup_avant_nettoyage"
+
+PAGE_MARKER = "\x0c"   # saut de page conservé par clean.py (frontière de page)
+
+
+@dataclass(frozen=True)
+class Chunk:
+    """Un extrait découpé, avec sa section et éventuellement sa page.
+
+    `page` est None quand le texte source n'a aucune frontière de page
+    (anciens fichiers nettoyés, TXT simples) : les citations omettent la page.
+    """
+    text: str
+    section: str
+    page: int | None = None
+    page_end: int | None = None
+
+
+def _iter_blocks(text):
+    """Rend (offset_début, bloc, séparé_par_page) pour chaque bloc non vide.
+
+    Équivalent à re.split(r"\\n\\s*\\n", text) mais avec la position de chaque
+    bloc et l'information « le séparateur précédent contient un saut de
+    page » : un tableau ou une liste coupé par un changement de page sera
+    recollé (comportement de clean.py), tout en gardant la plage de pages.
+    """
+    matches = list(re.finditer(r"\n\s*\n", text))
+    segments = []                  # (début, fin, début du séparateur précédent)
+    seg_start, sep_start = 0, 0
+    for match in matches:
+        segments.append((seg_start, match.start(), sep_start))
+        seg_start, sep_start = match.end(), match.start()
+    segments.append((seg_start, len(text), sep_start))
+    for seg_start, seg_end, sep_start in segments:
+        raw = text[seg_start:seg_end]
+        if raw.strip():
+            separated = PAGE_MARKER in text[sep_start:seg_start]
+            yield seg_start + (len(raw) - len(raw.lstrip())), raw.strip(), separated
+
+
+def _is_explicit_heading(block):
+    """Vrai titre de section (numéroté, article, grand titre, question FAQ),
+    par opposition à un fragment de tableau mal classé « petit titre »."""
+    text = " ".join(block.split("\n")).strip()
+    return bool(
+        MAJOR_HEADING_RE.match(text) or ARTICLE_RE.match(text)
+        or NUMBERED_RE.match(text)
+        or (text.endswith("?") and len(text) <= 110))
+
+
+def _blocks_with_pages(text):
+    """Blocs prêts pour le découpage : (offset, texte), tableaux et listes
+    recollés à travers les frontières de page."""
+    blocks = []
+    for offset, block, after_page_break in _iter_blocks(text):
+        kind = classify_block(block)
+        if after_page_break and blocks:
+            previous_kind = blocks[-1][2]
+            # Suite d'un tableau ou d'une liste après un saut de page : on
+            # recolle au bloc précédent (le texte du PDF était continu).
+            # Les fragments courts classés « petit titre » mais sans vraie
+            # numérotation sont des lignes de tableau dont la structure a
+            # été perdue ; un vrai titre de section ouvre un nouveau bloc.
+            is_continuation = (
+                (previous_kind in ("table", "list") and kind == previous_kind)
+                or (previous_kind == "table" and kind in ("body", "h2")
+                    and len(block) <= 200
+                    and not _is_explicit_heading(block)))
+            if is_continuation:
+                previous_offset, previous_block, _kind = blocks[-1]
+                blocks[-1] = (previous_offset, f"{previous_block}\n{block}", previous_kind)
+                continue
+        blocks.append((offset, block, kind))
+    return [(offset, block) for offset, block, _kind in blocks]
+
+
+def _page_lookup(text):
+    """Associe chaque position du texte à son numéro de page (1-based).
+
+    Retourne (page(offset), nb_pages) ; page() renvoie None si le texte
+    ne contient aucune frontière de page."""
+    if PAGE_MARKER not in text:
+        return (lambda offset: None), 0
+    starts = [match.start() for match in re.finditer(re.escape(PAGE_MARKER), text)]
+
+    def page_at(offset: int) -> int:
+        # 1 + nombre de frontières situées avant ou à la position :
+        # un bloc commence toujours après la frontière qui le précède.
+        return bisect_right(starts, offset) + 1
+
+    return page_at, len(starts) + (1 if text.rstrip().endswith(PAGE_MARKER) else 0)
 
 # ---------------------------------------------------------------------------
 # 1. Classification des blocs produits par clean.py
@@ -245,26 +340,33 @@ def last_sentences(text, max_chars):
 # 3. Assemblage des chunks
 # ---------------------------------------------------------------------------
 def split_into_chunks(text):
-    """Découpe un texte nettoyé. Retourne [(texte_du_chunk, section)]."""
-    blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+    """Découpe un texte nettoyé. Retourne [Chunk(texte, section, page, page_fin)].
+
+    La page est None pour tout texte sans frontière (\x0c) : citations sans page."""
+    page_at, _ = _page_lookup(text)
+    blocks = _blocks_with_pages(text)   # (offset, texte), tableaux recollés
 
     # --- Morceaux atomiques : aucun ne dépasse CHUNK_MAX ----------------
-    pieces = []                        # (type, texte)
-    for block in blocks:
+    pieces = []                        # (type, texte, page_début, page_fin)
+    for offset, block in blocks:
         kind = classify_block(block)
+        page_start = page_at(offset)
+        page_end = page_at(offset + len(block)) if page_start is not None else None
         if kind == "table":
             if len(block) > CHUNK_MAX:
-                pieces.extend(("table", p) for p in split_table(block, CHUNK_MAX))
+                pieces.extend(("table", p, page_start, page_end)
+                              for p in split_table(block, CHUNK_MAX))
             else:
-                pieces.append(("table", block))
+                pieces.append(("table", block, page_start, page_end))
         elif kind in ("body", "list") and len(block) > CHUNK_MAX:
-            pieces.extend((kind, p) for p in split_long_text(block, CHUNK_MAX))
+            pieces.extend((kind, p, page_start, page_end)
+                          for p in split_long_text(block, CHUNK_MAX))
         else:
             pieces.append((kind, " ".join(block.split("\n")) if kind != "table"
-                           else block))
+                           else block, page_start, page_end))
 
     # --- Assemblage glouton avec règles d'or ----------------------------
-    chunks = []                        # (texte, section)
+    chunks = []                        # (texte, section, page, page_fin)
     current = []                       # morceaux du chunk en cours
     current_len = 0
     section1 = section2 = ""           # titres courants (contexte)
@@ -278,8 +380,12 @@ def split_into_chunks(text):
         nonlocal current, current_len, overlap_seed, context_seed, list_seed
         if not current:
             return
-        chunk_text = "\n\n".join(t for _, t in current).strip()
-        chunks.append((chunk_text, chunk_section))
+        chunk_text = "\n\n".join(t for _, t, _, _ in current).strip()
+        starts = [p for _, _, p, _ in current if p is not None]
+        ends = [q for _, _, _, q in current if q is not None]
+        chunks.append((chunk_text, chunk_section,
+                       min(starts) if starts else None,
+                       max(ends) if ends else None))
         # Prépare le début du chunk suivant (règle 3)
         overlap_seed = context_seed = list_seed = ""
         if reason == "size":
@@ -299,10 +405,10 @@ def split_into_chunks(text):
 
     def current_is_open():
         """Vrai si finir ici laisserait un titre/intro orphelin."""
-        kind, txt = current[-1]
+        kind, txt = current[-1][0], current[-1][1]
         return kind in ("h1", "h2") or txt.rstrip().endswith(":")
 
-    for kind, txt in pieces:
+    for kind, txt, page_start, page_end in pieces:
         if current:
             # --- Faut-il fermer le chunk avant ce morceau ? -------------
             if kind == "h1" and current_len >= FLUSH_AT_MAJOR_HEADING \
@@ -327,13 +433,13 @@ def split_into_chunks(text):
             elif kind == "h2":
                 section2 = txt
             if kind == "list" and list_seed:
-                current.append(("body", list_seed))
+                current.append(("body", list_seed, page_start, page_end))
                 current_len += len(list_seed) + 2
             elif overlap_seed and kind not in ("h1", "h2"):
-                current.append(("overlap", overlap_seed))
+                current.append(("overlap", overlap_seed, page_start, page_end))
                 current_len += len(overlap_seed) + 2
             elif context_seed and kind in ("body", "list", "table"):
-                current.append(("h2", context_seed))
+                current.append(("h2", context_seed, page_start, page_end))
                 current_len += len(context_seed) + 2
             overlap_seed = context_seed = list_seed = ""
             chunk_section = " > ".join(
@@ -351,7 +457,7 @@ def split_into_chunks(text):
             elif kind == "h2":
                 section2 = txt
 
-        current.append((kind, txt))
+        current.append((kind, txt, page_start, page_end))
         current_len += len(txt) + 2
 
         # Retient la phrase qui annonce la liste en cours
@@ -364,20 +470,26 @@ def split_into_chunks(text):
     flush("end")
 
     # --- Fusion des chunks trop petits et nettoyage final ---------------
+    def merge_pages(page_a, end_a, page_b, end_b):
+        starts = [p for p in (page_a, page_b) if p is not None]
+        ends = [q for q in (end_a, end_b) if q is not None]
+        return (min(starts) if starts else None, max(ends) if ends else None)
+
     merged = []
-    for chunk_text, section in chunks:
+    for chunk_text, section, page_start, page_end in chunks:
         if merged and len(chunk_text) < CHUNK_MIN:
-            prev_text, prev_section = merged[-1]
-            merged[-1] = (f"{prev_text}\n\n{chunk_text}", prev_section)
+            prev_text, prev_section, prev_page, prev_end = merged[-1]
+            merged[-1] = (f"{prev_text}\n\n{chunk_text}", prev_section,
+                          *merge_pages(prev_page, prev_end, page_start, page_end))
         else:
-            merged.append((chunk_text, section))
+            merged.append((chunk_text, section, page_start, page_end))
     if len(merged) >= 2 and len(merged[0][0]) < CHUNK_MIN:
         # Premier chunk minuscule (page de garde seule) : vers le suivant
-        (t0, _), (t1, s1) = merged[0], merged[1]
-        merged[1] = (f"{t0}\n\n{t1}", s1)
+        (t0, _s0, p0, q0), (t1, s1, p1, q1) = merged[0], merged[1]
+        merged[1] = (f"{t0}\n\n{t1}", s1, *merge_pages(p0, q0, p1, q1))
         merged.pop(0)
 
-    return [(t, s) for t, s in merged
+    return [Chunk(t, s, p, q) for t, s, p, q in merged
             if len(t) >= 50 and any(c.isalpha() for c in t)]
 
 
@@ -464,17 +576,24 @@ def main(argv=None):
     for filepath in files:
         text = filepath.read_text(encoding="utf-8", errors="replace")
         chunks = split_into_chunks(text)
-        for i, (chunk_text, section) in enumerate(chunks):
-            all_chunks.append({
+        for i, chunk in enumerate(chunks):
+            entry = {
                 "id": f"{filepath.name}_chunk_{i}",
                 "source": filepath.name,
                 "chunk_index": i,
-                "section": section,
-                "text": chunk_text,
-                "char_count": len(chunk_text),
-            })
+                "section": chunk.section,
+                "text": chunk.text,
+                "char_count": len(chunk.text),
+            }
+            if chunk.page is not None:
+                entry["page"] = chunk.page
+                entry["page_end"] = chunk.page_end or chunk.page
+            all_chunks.append(entry)
+        pages_covered = [f"{c.page}-{c.page_end}" if c.page_end != c.page
+                         else str(c.page) for c in chunks if c.page is not None]
+        pages_note = (f" | pages : {pages_covered[0]}…" if pages_covered else "")
         print(f"✅ {filepath.name} : {len(text)} caractères → "
-              f"{len(chunks)} chunks")
+              f"{len(chunks)} chunks{pages_note}")
 
     if not all_chunks:
         print("❌ Aucun chunk produit.")

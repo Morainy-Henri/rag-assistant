@@ -23,13 +23,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 # Permet aussi le lancement direct : python src/ingestion/ingest.py.
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+from src.config import EMBEDDING_MODEL
 from src.categories import CATEGORY_LABELS, normalize_category
 
 CHUNKS_PATH = PROJECT_ROOT / "data" / "chunks" / "all_chunks.json"
 REGISTRY_PATH = PROJECT_ROOT / "data" / "documents_registry.json"
 CHROMA_PATH = PROJECT_ROOT / "data" / "chroma_db"
 COLLECTION_NAME = "documents"
-EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 BATCH_SIZE = 64
 CATEGORIES = set(CATEGORY_LABELS)
 REQUIRED_CHUNK_FIELDS = {"id", "source", "chunk_index", "text", "char_count"}
@@ -57,6 +57,11 @@ def load_chunks(path: Path = CHUNKS_PATH) -> list[dict[str, Any]]:
         if not isinstance(chunk, dict):
             raise IngestionDataError(f"Le chunk #{index} n'est pas un objet JSON.")
         missing = REQUIRED_CHUNK_FIELDS - chunk.keys()
+        if "page" in chunk and (not isinstance(chunk["page"], int) or chunk["page"] < 1):
+            raise IngestionDataError(f"Numéro de page invalide dans le chunk #{index}.")
+        if "page_end" in chunk and (not isinstance(chunk["page_end"], int)
+                                    or chunk["page_end"] < chunk.get("page", 1)):
+            raise IngestionDataError(f"Plage de pages invalide dans le chunk #{index}.")
         if missing:
             raise IngestionDataError(
                 f"Le chunk #{index} ne contient pas les champs : {', '.join(sorted(missing))}."
@@ -147,6 +152,16 @@ def build_metadata(chunk: dict[str, Any], registry: dict[str, dict[str, Any]]) -
     }
     if "section" in chunk and chunk["section"]:
         metadata["section"] = str(chunk["section"])
+    if chunk.get("page") is not None:
+        # Numérotation des extraits : une seule page ou une plage (p. 3-4).
+        try:
+            page = int(chunk["page"])
+            page_end = int(chunk.get("page_end") or page)
+        except (TypeError, ValueError):
+            return metadata
+        if 1 <= page <= page_end:
+            metadata["page"] = page
+            metadata["page_end"] = page_end
     return metadata
 
 

@@ -48,7 +48,10 @@ def extract_text(filename: str, content: bytes) -> tuple[str, int]:
         if extension == ".pdf":
             import pymupdf
             with pymupdf.open(stream=content, filetype="pdf") as pdf:
-                return "\n\n".join(text for page in pdf if (text := page.get_text().strip())), len(pdf)
+                # Un saut de page (\x0c) entre chaque page : chunk.py s'en sert
+                # pour numéroter les extraits (citations « p. X »).
+                page_texts = [(page.get_text() or "").strip() for page in pdf]
+                return "\n\x0c\n\n".join(text for text in page_texts if text), len(pdf)
         if extension == ".docx":
             from docx import Document
             document = Document(BytesIO(content))

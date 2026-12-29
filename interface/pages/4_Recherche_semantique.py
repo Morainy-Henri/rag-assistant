@@ -52,6 +52,10 @@ def show_excerpt(hit: dict) -> None:
         score = f"Distance : {hit['distance']:.3f} (plus faible = plus proche)"
     else:
         score = "Score indisponible"
+    page = hit.get("page")
+    if page:
+        page_end = hit.get("page_end") or page
+        score += f" · p. {page}" if page_end == page else f" · p. {page}-{page_end}"
     text = escape(hit["extrait"]).replace("\n", "<br>")
     theme.html(
         f'<div class="dc-search-section">{section}</div>'

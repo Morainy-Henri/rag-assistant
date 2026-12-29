@@ -185,6 +185,7 @@ with col_sante:
         f'<div class="dc-card" style="margin-bottom:.6rem">{etat}</div>'
         '<div class="dc-card">'
         f'<div class="dc-rowline"><span>Modèle de langue</span><b>{health.get("modele_llm", "—") if health else "—"}</b></div>'
+        f'<div class="dc-rowline"><span>Ollama</span><b>{nav.ollama_state(health)}</b></div>'
         f'<div class="dc-rowline"><span>Modèle d\'embedding</span><b>{health.get("modele_embedding", "—") if health else "—"}</b></div>'
         f'<div class="dc-rowline"><span>Documents indexés</span><b>{total_docs}</b></div>'
         f'<div class="dc-rowline"><span>Catégories couvertes</span><b>{couvertes} / {len(CATEGORY_NAMES)}</b></div>'

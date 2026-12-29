@@ -9,7 +9,11 @@ PROCESSED_DIR = "data/processed"
 os.makedirs(PROCESSED_DIR, exist_ok=True)
 
 def extract_from_pdf_pypdf2(filepath):
-    """Extraction rapide avec PyPDF2 (PDF simples)"""
+    """Extraction rapide avec PyPDF2 (PDF simples).
+
+    Chaque page se termine par un saut de page (\\x0c) : clean.py conserve
+    cette frontière et chunk.py s'en sert pour numéroter les extraits.
+    """
     text = ""
     try:
         with open(filepath, "rb") as f:
@@ -17,20 +21,20 @@ def extract_from_pdf_pypdf2(filepath):
             for page in reader.pages:
                 page_text = page.extract_text()
                 if page_text:
-                    text += page_text + "\n\n"
+                    text += page_text.strip() + "\n\x0c\n\n"
     except Exception as e:
         print(f"  ❌ Erreur PyPDF2 : {e}")
     return text
 
 def extract_from_pdf_plumber(filepath):
-    """Extraction avancée avec pdfplumber (PDF complexes)"""
+    """Extraction avancée avec pdfplumber (PDF complexes), avec frontières de page."""
     text = ""
     try:
         with pdfplumber.open(filepath) as pdf:
             for page in pdf.pages:
                 page_text = page.extract_text()
                 if page_text:
-                    text += page_text + "\n\n"
+                    text += page_text.strip() + "\n\x0c\n\n"
     except Exception as e:
         print(f"  ❌ Erreur pdfplumber : {e}")
     return text

@@ -10,8 +10,8 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
+from src.config import EMBEDDING_MODEL
 from src.ingestion.chunk import split_into_chunks
-from src.ingestion.ingest import EMBEDDING_MODEL
 
 BATCH_SIZE = 64
 
@@ -32,7 +32,7 @@ def _embedding_model() -> Any:
         ) from exc
 
 
-def chunk_text(text: str) -> list[tuple[str, str]]:
+def chunk_text(text: str) -> list:
     if not isinstance(text, str) or not text.strip():
         return []
     return split_into_chunks(text)
@@ -46,15 +46,16 @@ def prepare_document(text: str) -> list[dict]:
         raise UploadedDocumentIngestionError("Aucun passage exploitable n'a été produit.")
     try:
         vectors = _embedding_model().encode(
-            [chunk for chunk, _ in chunks], batch_size=BATCH_SIZE,
+            [chunk.text for chunk in chunks], batch_size=BATCH_SIZE,
             show_progress_bar=False, normalize_embeddings=True, convert_to_numpy=True,
         ).tolist()
     except Exception as exc:
         raise UploadedDocumentIngestionError("Échec du calcul des embeddings.") from exc
     if len(vectors) != len(chunks):
         raise UploadedDocumentIngestionError("Nombre de vecteurs incohérent.")
-    return [{"document": chunk, "section": section, "embedding": vector}
-            for (chunk, section), vector in zip(chunks, vectors)]
+    return [{"document": chunk.text, "section": chunk.section,
+             "page": chunk.page, "page_end": chunk.page_end, "embedding": vector}
+            for chunk, vector in zip(chunks, vectors)]
 
 
 def ingest_uploaded_document(filename: str, text: str, categorie: str, *, pages: int | None = None) -> int:

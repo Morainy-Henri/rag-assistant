@@ -90,6 +90,22 @@ Faire ce parcours avec **un fichier d'essai dédié**, pas un document important
 
 Un index existant mais vide affiche **Aucun document indexé pour le moment**, avec **Ajouter un document** toujours accessible. Un index absent/inaccessible est une erreur distincte. Ne pas lancer `--rebuild` pour « actualiser » le CRUD ; les modifications sont déjà persistées. Les reconstructions qui effaceraient des uploads ou remplacements sont refusées par l'outil d'ingestion.
 
-## 7. Retour utile
+## 7. Questions : recherche hybride, seuil et pages
+
+Repère attendu : la bascule **Recherche hybride (mots-clés + sens)** sous les filtres de **Questions**, activée par défaut.
+
+1. **Pages citées** : poser « Comment se déroule l'inscription ? » sans filtre. Dans **Sources**, les extraits issus des documents PDF du corpus montrent « p. X » (ou « p. X-Y ») à côté de la catégorie ; la réponse cite les fichiers, avec la page quand l'index la connait. Les sources sans page (TXT simples, anciens index) restent valides sans mention de page.
+2. **Recherche hybride** : poser une question à termes exacts, par exemple « Quel est le montant mensuel de la bourse sociale pour un master ? ». Vérifier que les sources contiennent le montant exact (120 000 Ar dans le guide des bourses). Désactiver la bascule et reposer la même question : les réponses restent recevables, mais l'ordre des sources peut changer ; aucune erreur ne doit apparaître dans les deux modes.
+3. **Seuil de similarité** : poser volontairement une question sans rapport (« recette de,riz » ou une phrase hors domaine). Si aucun extrait ne dépasse le seuil, la réponse invite à reformuler ou élargir les filtres, sans prétendre avoir vérifié toute la base ; c'est un comportement attendu, pas une panne. Le réglage fin se fait via `min_similarity` dans `/api/query` ou `RAG_MIN_SIMILARITY` au lancement de l'API.
+4. **Latence et cohérence** : comparer la latence affichée dans les deux modes sur la même machine ; le mode hybride ajoute le classement lexical, sans appel réseau supplémentaire. `Extraits utilisés` peut être inférieur à `Sources affichées` quand le seuil écarte des extraits.
+
+## 8. Conversation multi-tours et état du moteur
+
+1. **Suivi de conversation** : dans **Questions**, poser « Quelles sont les conditions pour renouveler ma bourse ? », puis « Et pour les bourses de mobilité ? ». La deuxième réponse doit porter sur la mobilité, comme si la question avait été posée seule : dans les méta de la réponse, **Recherchée comme** montre la question autonome réécrite. Reposer ensuite la même question seule après **Réinitialiser** : les sources doivent être comparables.
+2. **Sans réécriture** : vérifier qu'une première question isolée (après réinitialisation) n'affiche pas de ligne **Recherchée comme** — aucun appel de réécriture inutile.
+3. **État du moteur** : la sidebar affiche **Ollama : Prêt** quand le serveur tourne avec `llama3.2` installé. Arrêter Ollama, rafraîchir une page : la ligne devient **Injoignable** (et le tableau de bord aussi). Relancer Ollama sans le modèle installé : **Modèle absent**. Cette lecture évite de poser une question pour découvrir un 503.
+4. **Latence des suivis** : comparer la latence affichée d'une question avec historique et d'une question isolée ; la réécriture ajoute un appel local court, mesurable dans les méta.
+
+## 9. Retour utile
 
 Pour chaque anomalie, noter le repère de version, la page, les actions, le message affiché et le fichier concerné. Joindre une capture sans données sensibles. Pour une mauvaise réponse, comparer aussi les sources ; ne pas confondre une erreur du moteur avec une information absente du document.

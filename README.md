@@ -81,10 +81,44 @@ Les consignes sont envoyées dans un message système distinct des extraits. La 
 
 En cas de panne de ChromaDB, du modèle d'embedding ou d'Ollama, `/api/query` renvoie une erreur **503** lisible dans la conversation, au lieu d'une réponse simulée `[MOCK]`. Sans extrait exploitable, l'assistant propose d'élargir les filtres ou de reformuler ; il ne prétend pas avoir vérifié toute la base.
 
+## Qualité de la récupération — seuil, hybride et pages
+
+Trois améliorations de la récupération s'appliquent aux questions (`/api/query`) et à l'interface **Questions** :
+
+1. **Seuil de similarité** : un extrait dont la similarité cosinus avec la question est en dessous du seuil n'est ni fourni au modèle ni renvoyé en source. Défaut `0.30`, ajustable par question (`min_similarity`) ou par la variable d'environnement `RAG_MIN_SIMILARITY` ; `0` désactive le filtrage. Si tous les extraits sont sous le seuil, la réponse invite à reformuler — ce n'est pas une panne.
+2. **Recherche hybride** (par défaut, bascule dans l'interface) : le classement vectoriel est fusionné au classement lexical BM25 (fusion RRF, module `src/rag/hybrid.py`, sans dépendance nouvelle). Les requêtes à termes exacts — montants, numéros d'article, dates — retrouvent le bon passage même quand le modèle vectoriel le voit loin. `RAG_HYBRID=0` ou `hybrid: false` remet la recherche purement sémantique.
+3. **Numéros de page** : les extraits portent la page (ou la plage `page`–`page_end`) d'où ils viennent. Les citations deviennent `[Source : fichier, p. X]`, l'interface affiche « p. X » dans les sources et la recherche sémantique. Les extraits indexés sans page (ancien corpus, TXT) gardent des citations sans page : rien à reconstruire pour que le système reste fonctionnel.
+
+La numérotation traverse toute la chaîne : `extract.py` et l'extraction des téléversements marquent chaque page (`\f`), `clean.py` conserve ces frontières (elles ne changent **rien** au texte nettoyé, hors marqueurs), `chunk.py` attache la page à chaque extrait en recollant les tableaux et listes coupés par un changement de page, et `ingest.py` l'indexe dans ChromaDB. Des tests de non-régression vérifient que le corpus versionné est découpé à l'identique (`python -m pytest tests/ -q` avec `requirements-dev.txt`).
+
+## Conversation multi-tours
+
+`/api/query` accepte un `history` (liste `role`/`content`, 8 messages maximum ; la page **Questions** envoie les 2 derniers échanges). Une question de suivi comme « Et pour les bourses ? » est alors **réécrite en question autonome** par le modèle avant la recherche — la réponse reste basée sur les extraits, jamais sur la conversation comme source documentaire. La réécriture échoue silencieusement en cas de panne (retour à la question brute). La réponse expose `question_reformulee` (aussi affichée « Recherchée comme » dans l'interface). Sans historique, le comportement et les performances sont inchangés.
+
+## Délais maximaux et état du moteur
+
+- Chaque appel LLM a un délai maximal (`RAG_LLM_TIMEOUT`, défaut 120 s pour la génération ; `RAG_REWRITE_TIMEOUT`, défaut 60 s pour la réécriture) : un Ollama figé produit une erreur 503 lisible au lieu d'une requête qui pende.
+- `/api/health` vérifie désormais Ollama par un ping léger (`/api/tags`, sans génération) et renvoie `ollama_disponible` et `modele_llm_present`. La sidebar (« Ollama : Prêt / Modèle absent / Injoignable / À vérifier ») et le tableau de bord l'affichent en direct, ce qui permet de diagnostiquer un 503 avant de poser une question. L'adresse est configurable par `OLLAMA_BASE_URL` (partagée par le pipeline et le classifieur).
+
+Toute la configuration du projet est centralisée dans `src/config.py` (variables d'environnement, valeurs par défaut bornées) : modèles (`RAG_LLM_MODEL`, `RAG_EMBEDDING_MODEL`), adresse Ollama, seuil, mode hybride, délais et historique. Le module ne dépend d'aucun autre : ingestion, RAG et API lisent la même source. Attention : `RAG_EMBEDDING_MODEL` doit rester identique au modèle utilisé pour indexer, sinon la recherche refuse de charger un index incompatible.
+
+### Activer les pages sur le corpus versionné
+
+Le dépôt fournit déjà les chunks avec leurs pages. Pour reconstruire depuis les PDF bruts (ou après ajout d'un document) :
+
+```bash
+python src/ingestion/extract.py     # extraction avec frontières de page
+python src/ingestion/clean.py       # nettoyage, frontières conservées
+python src/ingestion/chunk.py       # découpage avec page / page_end
+python src/ingestion/ingest.py      # indexation (sans --rebuild : met à jour les métadonnées)
+```
+
+Les sources 17 à 20 n'ont pas de fichier brut dans `data/raw/` : elles restent sans page et continuent de fonctionner normalement.
+
 ### Vérifier depuis l'interface
 
-1. Après récupération des changements, redémarrer l'API et Streamlit (`start.bat` sous Windows si utilisé). Après un pull, mettre les dépendances à jour avec `python -m pip install -r requirements.txt` (dont `filelock`). Aucune réindexation globale n'est nécessaire si l'index fonctionnait déjà.
-2. Vérifier qu'Ollama et `llama3.2` sont disponibles. Ouvrir **Questions**, cliquer sur **Réinitialiser**, puis choisir **Par fichier → `02_guide_bourses.pdf`**, avec 4 sources.
+1. Après récupération des changements, redémarrer l'API et Streamlit (`start.bat` sous Windows si utilisé). Après un pull, mettre les dépendances à jour avec `python -m pip install -r requirements.txt` (dont `filelock`). Aucune réindexation globale n'est nécessaire si l'index fonctionnait déjà. Pour actualiser les numéros de page dans un index existant : relancer `python src/ingestion/ingest.py` après avoir récupéré les chunks avec pages (sans `--rebuild`).
+2. Vérifier qu'Ollama et `llama3.2` sont disponibles. Ouvrir **Questions**, cliquer sur **Réinitialiser**, puis choisir **Par fichier → `02_guide_bourses.pdf`**, avec 4 sources. La bascule **Recherche hybride** reste activée ; poser ensuite une question à termes exacts (par exemple « montant de la bourse de mobilité ») puis la refaire bascule désactivée pour comparer les sources.
 3. Poser les questions suivantes et vérifier aussi les extraits dans **Sources** :
 
 | Cas | Question | À vérifier |

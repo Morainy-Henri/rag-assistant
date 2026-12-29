@@ -2,18 +2,19 @@ rag-assistant/
 ├── README.md
 ├── GUIDE_INSTALLATION_B1.md
 ├── requirements.txt
-├── start.bat
+├── requirements-dev.txt             # Outils de test (pytest)
+├── start.bat                        # API + interface sous Windows
 ├── lancer_ui.bat
 ├── data/
 │   ├── raw/                         # Corpus source conservé
-│   ├── processed/                   # Textes préparés
+│   ├── processed/                   # Textes préparés (frontières de page conservées)
 │   ├── chunks/all_chunks.json
 │   ├── documents_registry.json
 │   ├── uploads/                     # Local, ignoré par Git
 │   └── chroma_db/                   # Index local, ignoré par Git
 ├── docs/
+│   ├── api_contract.md              # Contrat des routes /api/*
 │   ├── essais_interface.md          # Parcours après chaque pull
-│   ├── api_contract.md
 │   ├── jour6_a2.md
 │   └── rapport.md
 ├── interface/
@@ -32,22 +33,31 @@ rag-assistant/
 │       ├── 4_Recherche_semantique.py
 │       └── 5_Documents.py
 ├── src/
+│   ├── config.py                    # Configuration centralisée (variables d'environnement)
 │   ├── categories.py                # Référentiel unique + anciens alias
 │   ├── document_files.py            # Lecture sûre des fichiers et empreintes
 │   ├── document_store.py            # Catalogue indexé, dédoublonnage et CRUD persistant
 │   ├── api/
-│   │   ├── main.py
-│   │   ├── stockage.py
+│   │   ├── main.py                  # Application FastAPI, /api/query, /api/health
 │   │   └── routes/
+│   │       ├── documents.py         # CRUD HTTP persistant
+│   │       └── search.py            # Exploration sémantique
 │   ├── ingestion/
-│   │   ├── ingest.py
-│   │   ├── ingest_upload.py
-│   │   ├── chunk.py
-│   │   ├── clean.py
-│   │   ├── decoupage.py
-│   │   └── extract.py
+│   │   ├── extract.py               # Extraction des PDF (frontières de page)
+│   │   ├── clean.py                 # Nettoyage, frontières conservées
+│   │   ├── chunk.py                 # Découpage structuré, page / page_end
+│   │   ├── ingest.py                # Indexation ChromaDB du corpus
+│   │   └── ingest_upload.py         # Préparation des téléversements
 │   └── rag/
-│       ├── classifier.py
-│       ├── retriever.py
-│       └── rag_pipeline.py
+│       ├── classifier.py            # Classification locale par le modèle
+│       ├── retriever.py             # Recherche partagée, seuil et fusion hybride
+│       ├── hybrid.py                # BM25 + fusion RRF (stdlib)
+│       └── rag_pipeline.py          # Réécriture de question, génération sourcée
+├── tests/                           # python -m pytest tests/ -q
+│   ├── test_health_ollama.py
+│   ├── test_hybrid.py
+│   ├── test_ingestion_pages.py
+│   ├── test_pipeline_history.py
+│   ├── test_retriever_fusion.py
+│   └── test_retriever_search.py
 └── tree.ps1

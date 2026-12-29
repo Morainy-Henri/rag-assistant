@@ -329,6 +329,7 @@ class DocumentStore:
                 "classification_initiale": doc.entry.get("classification_initiale"),
                 "offset": offset,
                 "passages": [{"chunk_index": _index(row), "section": str(row["metadata"].get("section", "")),
+                              "page": row["metadata"].get("page"), "page_end": row["metadata"].get("page_end"),
                               "texte": row["document"]} for row in doc.rows[offset:offset + limit]],
             }
 
@@ -566,13 +567,19 @@ class DocumentStore:
     def _new_rows(self, source: str, prepared: list[dict], category: str, ident: str,
                   display_name: str, analysis: dict, added_on: str) -> list[dict]:
         prefix = content_hash(source.encode())[:20]
-        return [{"id": f"upload_{prefix}_chunk_{index}", "document": row["document"], "embedding": row["embedding"],
-                 "metadata": {"source": source, "categorie": category, "document_id": ident, "display_name": display_name,
-                              "date_ajout": added_on, "date_modification": _now(), "chunk_index": index,
-                              "char_count": len(row["document"]), "section": row["section"] or "Sans section",
-                              "type_original": Path(source).suffix[1:].upper(),
-                              "content_sha256": analysis["sha256"], "text_sha256": analysis["text_sha256"]}}
-                for index, row in enumerate(prepared)]
+        rows = []
+        for index, row in enumerate(prepared):
+            metadata = {"source": source, "categorie": category, "document_id": ident, "display_name": display_name,
+                        "date_ajout": added_on, "date_modification": _now(), "chunk_index": index,
+                        "char_count": len(row["document"]), "section": row["section"] or "Sans section",
+                        "type_original": Path(source).suffix[1:].upper(),
+                        "content_sha256": analysis["sha256"], "text_sha256": analysis["text_sha256"]}
+            if row.get("page") is not None:
+                metadata["page"] = int(row["page"])
+                metadata["page_end"] = int(row.get("page_end") or row["page"])
+            rows.append({"id": f"upload_{prefix}_chunk_{index}", "document": row["document"],
+                         "embedding": row["embedding"], "metadata": metadata})
+        return rows
 
     @staticmethod
     def _prepare(text: str) -> list[dict]:
@@ -689,7 +696,9 @@ class DocumentStore:
                 # être réellement téléchargeable, pas ignoré comme un réimport.
                 reusable = self._snapshot(collection, {old.filename})
         prepared = ([{"document": row["document"], "embedding": row["embedding"],
-                      "section": row["metadata"].get("section", "")}
+                      "section": row["metadata"].get("section", ""),
+                      "page": row["metadata"].get("page"),
+                      "page_end": row["metadata"].get("page_end")}
                      for row in sorted(reusable, key=_index)] if reusable is not None
                     else self._prepare(text))  # Tout échec conserve l'ancienne version.
         with self.index_view() as (collection, documents, registry):

@@ -33,6 +33,8 @@ class SearchHit(BaseModel):
     chunk_index: int
     distance: float | None
     similarite: float | None = Field(default=None, ge=-1, le=1)
+    page: int | None = None
+    page_end: int | None = None
 
 
 class SearchResponse(BaseModel):
@@ -100,6 +102,8 @@ def semantic_search(request: SearchRequest) -> SearchResponse:
             chunk_index=chunk["chunk_index"],
             distance=chunk["distance"],
             similarite=chunk["similarite"],
+            page=chunk.get("page"),
+            page_end=chunk.get("page_end"),
         ) for chunk in chunks]
         filters = []
         if category:
