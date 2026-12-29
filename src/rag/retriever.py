@@ -13,7 +13,8 @@ from typing import Any
 
 from src.categories import normalize_category
 from src.document_store import DocumentError, get_document_store
-from src.ingestion.ingest import CHROMA_PATH, COLLECTION_NAME, EMBEDDING_MODEL
+from src.config import EMBEDDING_MODEL
+from src.ingestion.ingest import CHROMA_PATH, COLLECTION_NAME
 from src.rag import hybrid
 
 

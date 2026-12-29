@@ -1,9 +1,7 @@
 import time
 
+from src import config
 from src.rag.retriever import get_retriever
-from src.rag import settings
-
-LLM_MODEL = "llama3.2"
 
 # Les consignes sont envoyées comme message système, séparément des documents.
 RAG_SYSTEM_PROMPT = """Tu es un assistant documentaire pour l'administration universitaire.
@@ -115,22 +113,22 @@ class RAGPipeline:
         # 3. LLM local — un délai maximal évite qu'une requête reste
         #    bloquée indéfiniment si Ollama se fige (échec 503 propre).
         self.llm = ChatOllama(
-            model=LLM_MODEL,
+            model=config.LLM_MODEL,
             temperature=0.1,
             num_ctx=8192,
             num_predict=768,
-            base_url=settings.OLLAMA_BASE_URL,
-            client_kwargs={"timeout": settings.LLM_TIMEOUT_GENERATION},
+            base_url=config.OLLAMA_BASE_URL,
+            client_kwargs={"timeout": config.LLM_TIMEOUT_GENERATION},
         )
-        print(f"  ✅ LLM chargé ({LLM_MODEL}, délai max {settings.LLM_TIMEOUT_GENERATION:.0f}s)")
+        print(f"  ✅ LLM chargé ({config.LLM_MODEL}, délai max {config.LLM_TIMEOUT_GENERATION:.0f}s)")
         # 4. Réécrivain léger pour les questions de suivi (voir rewrite_question).
         self.rewriter = ChatOllama(
-            model=LLM_MODEL,
+            model=config.LLM_MODEL,
             temperature=0.1,
             num_ctx=4096,
             num_predict=200,
-            base_url=settings.OLLAMA_BASE_URL,
-            client_kwargs={"timeout": settings.LLM_TIMEOUT_REWRITE},
+            base_url=config.OLLAMA_BASE_URL,
+            client_kwargs={"timeout": config.LLM_TIMEOUT_REWRITE},
         )
         print("🚀 Pipeline RAG prêt !\n")
     
@@ -151,9 +149,9 @@ class RAGPipeline:
             list of dict: Les chunks trouvés avec métadonnées
         """
         if hybrid is None:
-            hybrid = settings.HYBRID_DEFAULT
+            hybrid = config.HYBRID_DEFAULT
         if min_similarity is None:
-            min_similarity = settings.MIN_SIMILARITY
+            min_similarity = config.MIN_SIMILARITY
         return self.retriever.search(
             question=question,
             n_results=n_results,
@@ -188,7 +186,7 @@ class RAGPipeline:
         conversation ne doit jamais transformer une panne de réécriture en
         réponse fausse. None signifie « pas de réécriture exploitable ».
         """
-        if not history or settings.HISTORY_TURNS == 0:
+        if not history or config.HISTORY_TURNS == 0:
             return None
         try:
             prompt = (
@@ -288,12 +286,12 @@ class RAGPipeline:
         start_time = time.time()
 
         if hybrid is None:
-            hybrid = settings.HYBRID_DEFAULT
+            hybrid = config.HYBRID_DEFAULT
         if min_similarity is None:
-            min_similarity = settings.MIN_SIMILARITY
+            min_similarity = config.MIN_SIMILARITY
         # Bornage : quelques échanges suffisent, un long historique diluerait
         # les extraits dans la fenêtre du modèle.
-        history = list(history)[-settings.HISTORY_TURNS:] if history else []
+        history = list(history)[-config.HISTORY_TURNS:] if history else []
 
         # 1. Question de suivi : réécriture autonome, puis recherche sur la
         #    reformulation (la question affichée et la réponse restent celles

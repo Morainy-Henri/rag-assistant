@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 from src.categories import CATEGORY_DEFINITIONS, CATEGORY_LABELS, normalize_category
-from src.rag import settings
+from src import config
 
 CATEGORIES = CATEGORY_LABELS
 DOMAIN_MATCH_THRESHOLD = 0.70
@@ -165,7 +165,7 @@ def _normalize_result(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def classify_document(text: str, model_name: str = "llama3.2") -> dict[str, Any]:
+def classify_document(text: str, model_name: str = config.LLM_MODEL) -> dict[str, Any]:
     """Un seul appel local pour la catégorie, les alternatives et le domaine.
 
     Les erreurs du modèle remontent à l'API, qui propose alors le choix manuel.
@@ -178,7 +178,7 @@ def classify_document(text: str, model_name: str = "llama3.2") -> dict[str, Any]
         format="json",
         num_ctx=8192,
         num_predict=512,
-        base_url=settings.OLLAMA_BASE_URL,
+        base_url=config.OLLAMA_BASE_URL,
         client_kwargs={"timeout": 60},
     )
     response = llm.invoke([
@@ -197,7 +197,7 @@ def classify_document(text: str, model_name: str = "llama3.2") -> dict[str, Any]
     return _normalize_result(payload)
 
 
-def classify_with_alternatives(text: str, model_name: str = "llama3.2") -> dict[str, Any]:
+def classify_with_alternatives(text: str, model_name: str = config.LLM_MODEL) -> dict[str, Any]:
     result = classify_document(text, model_name)
     return {
         "primary": {key: result[key] for key in ("categorie", "confiance", "justification")},

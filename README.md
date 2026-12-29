@@ -100,6 +100,8 @@ La numérotation traverse toute la chaîne : `extract.py` et l'extraction des t�
 - Chaque appel LLM a un délai maximal (`RAG_LLM_TIMEOUT`, défaut 120 s pour la génération ; `RAG_REWRITE_TIMEOUT`, défaut 60 s pour la réécriture) : un Ollama figé produit une erreur 503 lisible au lieu d'une requête qui pende.
 - `/api/health` vérifie désormais Ollama par un ping léger (`/api/tags`, sans génération) et renvoie `ollama_disponible` et `modele_llm_present`. La sidebar (« Ollama : Prêt / Modèle absent / Injoignable / À vérifier ») et le tableau de bord l'affichent en direct, ce qui permet de diagnostiquer un 503 avant de poser une question. L'adresse est configurable par `OLLAMA_BASE_URL` (partagée par le pipeline et le classifieur).
 
+Toute la configuration du projet est centralisée dans `src/config.py` (variables d'environnement, valeurs par défaut bornées) : modèles (`RAG_LLM_MODEL`, `RAG_EMBEDDING_MODEL`), adresse Ollama, seuil, mode hybride, délais et historique. Le module ne dépend d'aucun autre : ingestion, RAG et API lisent la même source. Attention : `RAG_EMBEDDING_MODEL` doit rester identique au modèle utilisé pour indexer, sinon la recherche refuse de charger un index incompatible.
+
 ### Activer les pages sur le corpus versionné
 
 Le dépôt fournit déjà les chunks avec leurs pages. Pour reconstruire depuis les PDF bruts (ou après ajout d'un document) :

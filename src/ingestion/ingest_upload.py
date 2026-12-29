@@ -10,8 +10,8 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any
 
+from src.config import EMBEDDING_MODEL
 from src.ingestion.chunk import split_into_chunks
-from src.ingestion.ingest import EMBEDDING_MODEL
 
 BATCH_SIZE = 64
 

@@ -18,7 +18,8 @@ from src.api.routes.documents import router as documents_router, document_call
 from src.document_store import DocumentError, get_document_store
 from src.document_files import ALLOWED_EXTENSIONS, MAX_UPLOAD_BYTES, DocumentFileError, extract_text, safe_filename
 from src.categories import CATEGORY_LABELS, normalize_category
-from src.rag import settings
+from src.config import EMBEDDING_MODEL, LLM_MODEL
+from src import config
 from src.rag.classifier import (
     classification_unavailable,
     classify_with_alternatives,
@@ -38,8 +39,6 @@ except Exception as e:
     get_rag_pipeline = None
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-LLM_MODEL = "llama3.2"
-EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
 CATEGORIES = CATEGORY_LABELS
 
@@ -203,7 +202,7 @@ def check_ollama(model: str) -> tuple[bool, bool | None]:
     import requests
     try:
         response = requests.get(
-            f"{settings.OLLAMA_BASE_URL}/api/tags", timeout=(1.0, 2.0))
+            f"{config.OLLAMA_BASE_URL}/api/tags", timeout=(1.0, 2.0))
     except requests.RequestException:
         return False, None
     if response.status_code != 200:

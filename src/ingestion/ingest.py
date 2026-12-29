@@ -23,13 +23,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 # Permet aussi le lancement direct : python src/ingestion/ingest.py.
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+from src.config import EMBEDDING_MODEL
 from src.categories import CATEGORY_LABELS, normalize_category
 
 CHUNKS_PATH = PROJECT_ROOT / "data" / "chunks" / "all_chunks.json"
 REGISTRY_PATH = PROJECT_ROOT / "data" / "documents_registry.json"
 CHROMA_PATH = PROJECT_ROOT / "data" / "chroma_db"
 COLLECTION_NAME = "documents"
-EMBEDDING_MODEL = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 BATCH_SIZE = 64
 CATEGORIES = set(CATEGORY_LABELS)
 REQUIRED_CHUNK_FIELDS = {"id", "source", "chunk_index", "text", "char_count"}

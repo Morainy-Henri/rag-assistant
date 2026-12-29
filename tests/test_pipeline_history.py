@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.rag import settings
+from src import config
 from src.rag.rag_pipeline import RAGPipeline
 
 
@@ -119,7 +119,7 @@ def test_historique_tronque_aux_derniers_echanges():
     pipeline.query("question finale", n_results=4, history=longue)
     # La génération reçoit au plus HISTORY_TURNS messages de conversation
     _role, conversation = pipeline.llm.messages[1]
-    if settings.HISTORY_TURNS == 0:
+    if config.HISTORY_TURNS == 0:
         assert "question 0" not in conversation
     else:
         assert "question 8" in conversation          # dernier échange conservé
@@ -157,7 +157,7 @@ def test_reponse_aus_contexte_reste_invite_a_reformuler():
 
 
 def test_reglages_environnement_invalides_reviennent_aux_defauts():
-    from src.rag import settings as module
+    from src import config as module
     import importlib
     import os
     sauvegardes = {cle: os.environ.get(cle) for cle in
